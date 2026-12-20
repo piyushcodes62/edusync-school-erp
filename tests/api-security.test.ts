@@ -2355,26 +2355,26 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
     expect(lockedRes.status).toBe(403);
   });
 
-  it("prefers x-nf-client-connection-ip over spoofed x-forwarded-for to block rate-limit bypass", async () => {
+  it("prefers x-vercel-forwarded-for over spoofed x-forwarded-for to block rate-limit bypass", async () => {
     const edgeIp = "198.51.100.42";
     const req = buildRequest("/api/auth/login", {
       method: "POST",
       headers: {
-        "x-nf-client-connection-ip": edgeIp,
+        "x-vercel-forwarded-for": `${edgeIp}, 10.0.0.1`,
         "x-forwarded-for": "203.0.113.99",
       },
       body: { identifier: "nonexistent@edusync.school", password: "WrongPassword!1" },
     });
     expect(getClientIp(req)).toBe(edgeIp);
 
-    // Flood login endpoint using changing x-forwarded-for but fixed x-nf-client-connection-ip -> triggers 429
+    // Flood login endpoint using changing x-forwarded-for but fixed x-vercel-forwarded-for -> triggers 429
     let sawRateLimited = false;
     for (let i = 0; i < 12; i++) {
       const res = await loginPost(
         buildRequest("/api/auth/login", {
           method: "POST",
           headers: {
-            "x-nf-client-connection-ip": edgeIp,
+            "x-vercel-forwarded-for": edgeIp,
             "x-forwarded-for": `203.0.113.${10 + i}`,
           },
           body: {

@@ -18,7 +18,7 @@ function verifyCronAuthorization(
   return crypto.timingSafeEqual(providedBuf, expectedBuf);
 }
 
-export async function POST(req: Request) {
+async function handleCron(req: Request) {
   const cronSecret = getEnv().CRON_SECRET;
   const authHeader = req.headers.get("authorization");
 
@@ -57,4 +57,12 @@ export async function POST(req: Request) {
     dispatched: result.dispatched,
     skipped: result.skipped,
   });
+}
+
+export async function GET(req: Request) {
+  return handleCron(req);
+}
+
+export async function POST(req: Request) {
+  return handleCron(req);
 }

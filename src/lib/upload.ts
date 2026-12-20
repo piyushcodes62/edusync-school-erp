@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { getStore } from "@netlify/blobs";
 import {
   ALLOWED_UPLOAD_MIMES,
   AllowedUploadMime,
@@ -10,12 +10,6 @@ import {
 } from "@/lib/constants";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
-
-const NETLIFY_UPLOADS_STORE = "edusync-uploads";
-
-function isNetlifyRuntime(): boolean {
-  return Boolean(process.env.NETLIFY || process.env.NETLIFY_BLOBS_CONTEXT);
-}
 
 export class UploadError extends Error {
   status: number;
@@ -130,6 +124,9 @@ export function sanitizeOriginalFilename(name: string): string {
 }
 
 export function getUploadStorageDir(): string {
+  if (process.env.VERCEL && !process.env.UPLOAD_STORAGE_DIR) {
+    return path.join(os.tmpdir(), "edusync-uploads");
+  }
   const dir = path.resolve(getEnv().UPLOAD_STORAGE_DIR);
   const publicDir = path.resolve(process.cwd(), "public");
   if (dir === publicDir || dir.startsWith(publicDir + path.sep)) {
@@ -181,24 +178,10 @@ export async function saveValidatedUpload(input: SaveValidatedUploadInput) {
   const storageKey = `${crypto.randomUUID()}.${ext}`;
   const originalName = sanitizeOriginalFilename(file.name || `upload.${ext}`);
 
-  if (isNetlifyRuntime()) {
-    const store = getStore({
-      name: NETLIFY_UPLOADS_STORE,
-      consistency: "strong",
-    });
-    const exactBuffer = bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength
-    ) as ArrayBuffer;
-    await store.set(storageKey, exactBuffer, {
-      metadata: { purpose, mimeType, originalName },
-    });
-  } else {
-    const storageDir = getUploadStorageDir();
-    await fs.mkdir(storageDir, { recursive: true });
-    const targetPath = resolveStoredFilePath(storageKey);
-    await fs.writeFile(targetPath, bytes);
-  }
+  const storageDir = getUploadStorageDir();
+  await fs.mkdir(storageDir, { recursive: true });
+  const targetPath = resolveStoredFilePath(storageKey);
+  await fs.writeFile(targetPath, bytes);
 
   const record = await prisma.uploadedFile.create({
     data: {
@@ -221,21 +204,6 @@ export async function readStoredFileBytes(
 ): Promise<Uint8Array | null> {
   if (!STORAGE_KEY_REGEX.test(storageKey)) {
     throw new UploadError(400, "Invalid file storage key");
-  }
-
-  if (isNetlifyRuntime()) {
-    const store = getStore({
-      name: NETLIFY_UPLOADS_STORE,
-      consistency: "strong",
-    });
-    const arrayBuffer = await store.get(storageKey, {
-      type: "arrayBuffer",
-      consistency: "strong",
-    });
-    if (arrayBuffer === null) {
-      return null;
-    }
-    return new Uint8Array(arrayBuffer);
   }
 
   const filePath = resolveStoredFilePath(storageKey);

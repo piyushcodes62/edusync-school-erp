@@ -16,8 +16,6 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@netlify/blobs": "^11.1.13",
-    "@netlify/functions": "^7.0.0",
     "@prisma/client": "^6.5.0",
     "bcryptjs": "^2.4.3",
     "jose": "^5.9.6",

@@ -25,9 +25,12 @@ playwright-report/
 test-results/
 coverage/
 
-# Netlify local link state & build cache
-.netlify/
+# Vercel local link state
+.vercel/
 
 # Misc
 .DS_Store
 *.log
+
+.vercel
+.env*

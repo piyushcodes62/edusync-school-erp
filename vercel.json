@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npx prisma generate --schema=prisma/schema.postgresql.prisma && npm run build",
+  "crons": [
+    {
+      "path": "/api/cron/month-end-fees",
+      "schedule": "0 12 * * *"
+    }
+  ]
+}

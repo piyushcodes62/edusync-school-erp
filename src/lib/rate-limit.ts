@@ -84,9 +84,12 @@ export function resetRateLimiter(): void {
 }
 
 export function getClientIp(req: Request): string {
-  // Prefer Netlify edge-set client IP header over spoofable X-Forwarded-For
-  const nfIp = req.headers.get("x-nf-client-connection-ip")?.trim();
-  if (nfIp) return nfIp;
+  // Prefer Vercel edge-set client IP header over spoofable X-Forwarded-For
+  const vercelIp = req.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) {
+    const first = vercelIp.split(",")[0]?.trim();
+    if (first) return first;
+  }
 
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
