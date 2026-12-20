@@ -9,7 +9,10 @@
 
 [functions]
   node_bundler = "esbuild"
-  included_files = ["prisma/schema.postgresql.prisma"]
+  included_files = [
+    "prisma/schema.postgresql.prisma",
+    "node_modules/.prisma/client/libquery_engine-rhel-openssl-3.0.x.so.node"
+  ]
 
 [functions."month-end-fees"]
   schedule = "0 12 28-31 * *"
