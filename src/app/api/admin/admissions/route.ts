@@ -22,6 +22,7 @@ export async function GET(req: Request) {
   }
 
   const applications = await prisma.admissionApplication.findMany({
+    take: 200,
     where: statusParam ? { status: statusParam } : undefined,
     orderBy: { createdAt: "desc" },
     include: {

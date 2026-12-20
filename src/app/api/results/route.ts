@@ -18,10 +18,13 @@ import {
   schoolIdSchema,
 } from "@/lib/validators";
 
+const UNIFORM_RESULTS_NOT_FOUND =
+  "No published results found matching the provided School ID and Date of Birth";
+
 const resultsQuerySchema = z
   .object({
     schoolId: schoolIdSchema,
-    dob: isoDateSchema.optional(),
+    dob: isoDateSchema,
     termId: idParamSchema.optional(),
   })
   .strict();
@@ -72,28 +75,14 @@ export async function GET(req: Request) {
     }),
   ]);
 
-  if (!student || student.status !== STUDENT_STATUSES.ACTIVE) {
+  if (!student || student.status !== STUDENT_STATUSES.ACTIVE || dob !== student.dob) {
     return NextResponse.json(
-      { error: "No active student found for that School ID" },
+      { error: UNIFORM_RESULTS_NOT_FOUND },
       { status: 404 }
     );
   }
 
-  const requireDob = settings?.requireDobForResults ?? false;
-  if (requireDob) {
-    if (!dob) {
-      return NextResponse.json(
-        { error: "Date of birth verification is required to view results" },
-        { status: 403 }
-      );
-    }
-    if (dob !== student.dob) {
-      return NextResponse.json(
-        { error: "Date of birth does not match student records" },
-        { status: 403 }
-      );
-    }
-  }
+  const requireDob = true;
 
   const publishedMarks = await prisma.examMark.findMany({
     where: {
@@ -113,6 +102,13 @@ export async function GET(req: Request) {
       { subject: { name: "asc" } },
     ],
   });
+
+  if (publishedMarks.length === 0) {
+    return NextResponse.json(
+      { error: UNIFORM_RESULTS_NOT_FOUND },
+      { status: 404 }
+    );
+  }
 
   const termMap = new Map<
     string,

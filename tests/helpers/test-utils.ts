@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { POST as loginPost } from "@/app/api/auth/login/route";
+import { resetAuthRevocationStores } from "@/lib/auth";
+import { ADMISSION_ACCESS_COOKIE_NAME } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
 import { resetRateLimiter } from "@/lib/rate-limit";
 
@@ -88,6 +90,19 @@ export function extractSessionCookie(res: Response | NextResponse): string {
   return `edusync_session=${match[1]}`;
 }
 
+export function extractAdmissionCookie(res: Response | NextResponse): string {
+  const setCookie = res.headers.get("set-cookie") ?? "";
+  const match = setCookie.match(
+    new RegExp(`${ADMISSION_ACCESS_COOKIE_NAME}=([^;]+)`)
+  );
+  if (!match) {
+    throw new Error(
+      `${ADMISSION_ACCESS_COOKIE_NAME} cookie missing in: ${setCookie}`
+    );
+  }
+  return `${ADMISSION_ACCESS_COOKIE_NAME}=${match[1]}`;
+}
+
 export async function loginAs(
   identifier: string,
   password: string
@@ -141,9 +156,10 @@ export function signCashfreePayload(
 }
 
 export async function resetSeedBaselineState(): Promise<void> {
+  resetAuthRevocationStores();
   await prisma.schoolSettings.updateMany({
     where: { id: "default" },
-    data: { requireDobForResults: false },
+    data: { requireDobForResults: true },
   });
   await prisma.user.updateMany({
     where: {

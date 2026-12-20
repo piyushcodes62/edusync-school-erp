@@ -10,6 +10,7 @@ import {
   STUDENT_STATUSES,
 } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
+import { getSchoolTodayIsoDate } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
 import { prisma, withSqliteRetry } from "@/lib/prisma";
 import {
@@ -50,14 +51,6 @@ const saveAttendanceBodySchema = z
   })
   .strict();
 
-function getTodayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.TEACHER]);
   if (!auth.ok) return auth.response;
@@ -76,7 +69,7 @@ export async function GET(req: Request) {
     }
 
     const { classId } = parsed.data;
-    const date = parsed.data.date ?? getTodayIsoDate();
+    const date = parsed.data.date ?? getSchoolTodayIsoDate();
 
     await assertTeacherClassAccess(auth.user.id, classId);
 

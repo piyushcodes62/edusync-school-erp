@@ -34,6 +34,7 @@ export async function GET(req: Request) {
       take: limit,
     }),
     prisma.user.findMany({
+      take: 250,
       orderBy: [{ role: "asc" }, { name: "asc" }],
       select: {
         id: true,

@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
-import { hashPassword, requireAuth, verifyPassword } from "@/lib/auth";
+import {
+  createSessionToken,
+  hashPassword,
+  requireAuth,
+  revokeAllUserSessions,
+  setSessionCookie,
+  verifyPassword,
+} from "@/lib/auth";
 import {
   AUDIT_ACTIONS,
   LOCKOUT_DURATION_MS,
@@ -146,14 +153,29 @@ export async function POST(req: Request) {
     },
   });
 
-  await recordAuditLog({
-    actorUserId: dbUser.id,
-    actorRole: dbUser.role,
-    action: AUDIT_ACTIONS.PASSWORD_CHANGED,
-    targetEntity: "User",
-    targetId: dbUser.id,
-    req,
+  await revokeAllUserSessions(dbUser.id);
+
+  const auditRecord = await prisma.auditLog.create({
+    data: {
+      actorUserId: dbUser.id,
+      actorRole: dbUser.role,
+      action: AUDIT_ACTIONS.PASSWORD_CHANGED,
+      targetEntity: "User",
+      targetId: dbUser.id,
+      ipAddress: getClientIp(req),
+      userAgent: req.headers.get("user-agent")?.slice(0, 300) ?? null,
+    },
+    select: { createdAt: true },
   });
 
-  return NextResponse.json({ ok: true });
+  // Rotate session cookie after password change with timestamp strictly newer than revocation
+  const rotatedToken = await createSessionToken({
+    sub: dbUser.id,
+    role: dbUser.role as "ADMIN" | "TEACHER" | "PARENT_STUDENT",
+    iatMs: Math.max(Date.now(), auditRecord.createdAt.getTime() + 10),
+  });
+
+  const res = NextResponse.json({ ok: true });
+  setSessionCookie(res, rotatedToken);
+  return res;
 }

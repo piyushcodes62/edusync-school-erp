@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
   ADMISSION_ACCESS_COOKIE_NAME,
+  AUDIT_ACTIONS,
   Role,
   ROLE_VALUES,
   SESSION_COOKIE_NAME,
@@ -12,9 +13,20 @@ import {
 } from "@/lib/constants";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { upstashGet, upstashSetEx } from "@/lib/rate-limit";
 import { passwordSchema } from "@/lib/validators";
 
 const BCRYPT_COST = 12;
+
+const revokedJtisMemory = new Map<string, number>();
+const revokedUsersBeforeMemory = new Map<string, number>();
+
+export function resetAuthRevocationStores(): void {
+  if (process.env.NODE_ENV === "test" || Boolean(process.env.VITEST)) {
+    revokedJtisMemory.clear();
+    revokedUsersBeforeMemory.clear();
+  }
+}
 
 export interface AuthUser {
   id: string;
@@ -30,6 +42,8 @@ export interface AuthUser {
 export interface SessionPayload {
   sub: string;
   role: Role;
+  jti?: string;
+  iatMs?: number;
 }
 
 function getSecretKey(): Uint8Array {
@@ -98,9 +112,12 @@ export function generateTempPassword(length = 12): string {
 export async function createSessionToken(
   payload: SessionPayload
 ): Promise<string> {
-  return new SignJWT({ role: payload.role })
+  const jti = payload.jti ?? crypto.randomUUID();
+  const iatMs = payload.iatMs ?? Date.now();
+  return new SignJWT({ role: payload.role, iatMs })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
+    .setJti(jti)
     .setIssuedAt()
     .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
     .sign(getSecretKey());
@@ -121,10 +138,92 @@ export async function verifySessionToken(
     if (!sub || !role || !ROLE_VALUES.includes(role as Role)) {
       return null;
     }
-    return { sub, role: role as Role };
+    const jti = typeof payload.jti === "string" ? payload.jti : undefined;
+    const iatMs =
+      typeof payload.iatMs === "number"
+        ? payload.iatMs
+        : typeof payload.iat === "number"
+        ? payload.iat * 1000
+        : undefined;
+    return { sub, role: role as Role, jti, iatMs };
   } catch {
     return null;
   }
+}
+
+export async function revokeSessionToken(payload: SessionPayload): Promise<void> {
+  const expiresAt = Date.now() + SESSION_MAX_AGE_SECONDS * 1000;
+  if (payload.jti) {
+    revokedJtisMemory.set(payload.jti, expiresAt);
+    await upstashSetEx(`revoked_jti:${payload.jti}`, "1", SESSION_MAX_AGE_SECONDS);
+  }
+}
+
+export async function revokeAllUserSessions(userId: string): Promise<void> {
+  const nowMs = Date.now();
+  revokedUsersBeforeMemory.set(userId, nowMs);
+  await upstashSetEx(
+    `revoked_user_before:${userId}`,
+    String(nowMs),
+    SESSION_MAX_AGE_SECONDS
+  );
+}
+
+async function isSessionRevoked(payload: SessionPayload): Promise<boolean> {
+  const now = Date.now();
+
+  if (payload.jti) {
+    const memExp = revokedJtisMemory.get(payload.jti);
+    if (memExp !== undefined) {
+      if (memExp > now) return true;
+      revokedJtisMemory.delete(payload.jti);
+    }
+
+    const redisJti = await upstashGet(`revoked_jti:${payload.jti}`);
+    if (redisJti === "1") return true;
+  }
+
+  if (payload.iatMs !== undefined) {
+    const memBefore = revokedUsersBeforeMemory.get(payload.sub);
+    if (memBefore !== undefined && payload.iatMs < memBefore) {
+      return true;
+    }
+    const redisBeforeRaw = await upstashGet(`revoked_user_before:${payload.sub}`);
+    if (redisBeforeRaw) {
+      const redisBefore = Number(redisBeforeRaw);
+      if (Number.isFinite(redisBefore) && payload.iatMs < redisBefore) {
+        return true;
+      }
+    }
+  }
+
+  // Persistent DB check across serverless instances without extra schema migrations
+  const revocationConditions = [];
+  if (payload.jti) {
+    revocationConditions.push({
+      action: AUDIT_ACTIONS.AUTH_LOGOUT,
+      detailsJson: { contains: payload.jti },
+    });
+  }
+  if (payload.iatMs !== undefined) {
+    revocationConditions.push({
+      action: AUDIT_ACTIONS.PASSWORD_CHANGED,
+      createdAt: { gt: new Date(payload.iatMs) },
+    });
+  }
+  if (revocationConditions.length > 0) {
+    const found = await prisma.auditLog.findFirst({
+      where: {
+        targetEntity: "User",
+        targetId: payload.sub,
+        OR: revocationConditions,
+      },
+      select: { id: true },
+    });
+    if (found) return true;
+  }
+
+  return false;
 }
 
 export async function createReceiptToken(admissionId: string): Promise<string> {
@@ -323,7 +422,7 @@ export async function getSessionFromCookies(): Promise<AuthUser | null> {
   const token = await extractSessionToken();
   if (!token) return null;
   const payload = await verifySessionToken(token);
-  if (!payload) return null;
+  if (!payload || (await isSessionRevoked(payload))) return null;
   const { user } = await loadActiveUser(payload.sub);
   return user;
 }
@@ -334,9 +433,17 @@ export async function getSessionUserFromRequest(
   const token = await extractSessionToken(req);
   if (!token) return null;
   const payload = await verifySessionToken(token);
-  if (!payload) return null;
+  if (!payload || (await isSessionRevoked(payload))) return null;
   const { user } = await loadActiveUser(payload.sub);
   return user;
+}
+
+export async function getSessionPayloadFromRequest(
+  req: Request
+): Promise<SessionPayload | null> {
+  const token = await extractSessionToken(req);
+  if (!token) return null;
+  return verifySessionToken(token);
 }
 
 export type RequireAuthResult =
@@ -357,7 +464,7 @@ export async function requireAuth(
   }
 
   const payload = await verifySessionToken(token);
-  if (!payload) {
+  if (!payload || (await isSessionRevoked(payload))) {
     return {
       ok: false,
       response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),

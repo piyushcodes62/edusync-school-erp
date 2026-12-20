@@ -6,6 +6,7 @@ import {
   LEAVE_STATUSES,
   ROLES,
 } from "@/lib/constants";
+import { getSchoolBillingMonth } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
 import {
   authorizationErrorResponse,
@@ -20,13 +21,6 @@ const attendanceQuerySchema = z
     studentId: idParamSchema.optional(),
   })
   .strict();
-
-function getCurrentBillingMonth(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
-}
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
@@ -45,7 +39,7 @@ export async function GET(req: Request) {
       );
     }
 
-    const month = parsed.data.month ?? getCurrentBillingMonth();
+    const month = parsed.data.month ?? getSchoolBillingMonth();
     const student = await getOwnedStudentOrThrow(
       auth.user,
       parsed.data.studentId

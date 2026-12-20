@@ -24,7 +24,7 @@ export async function getPublicSchoolContext(): Promise<PublicSchoolContext> {
     schoolCode: settings?.schoolCode ?? "SCH",
     upiId: settings?.upiId ?? env.SCHOOL_UPI_ID,
     payeeName: settings?.payeeName ?? env.SCHOOL_PAYEE_NAME,
-    requireDobForResults: settings?.requireDobForResults ?? false,
+    requireDobForResults: settings?.requireDobForResults ?? true,
     user: authUser ? { name: authUser.name, role: authUser.role } : null,
   };
 }

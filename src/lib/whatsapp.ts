@@ -88,6 +88,7 @@ async function postToMetaCloudApi(params: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
     });
 
     const json = (await res.json().catch(() => null)) as {

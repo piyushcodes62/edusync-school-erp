@@ -7,6 +7,7 @@ import {
   NOTICE_AUDIENCES,
   ROLES,
 } from "@/lib/constants";
+import { getSchoolTodayIsoDate } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import {
@@ -14,14 +15,6 @@ import {
   getOwnedStudentOrThrow,
   isAuthorizationError,
 } from "@/lib/rbac";
-
-function getTodayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
@@ -31,7 +24,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const studentId = url.searchParams.get("studentId") || undefined;
     const student = await getOwnedStudentOrThrow(auth.user, studentId);
-    const today = getTodayIsoDate();
+    const today = getSchoolTodayIsoDate();
 
     const [
       settings,

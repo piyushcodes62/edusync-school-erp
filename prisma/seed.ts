@@ -65,7 +65,7 @@ async function main() {
       schoolCode: "SCH",
       upiId: "edusync@upi",
       payeeName: "EduSync Academy",
-      requireDobForResults: false,
+      requireDobForResults: true,
       lateFeePerDay: 20,
       monthlyDueDay: 10,
     },

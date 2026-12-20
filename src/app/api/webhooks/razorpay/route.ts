@@ -7,6 +7,13 @@ import {
   verifyRazorpaySignature,
 } from "@/lib/payments";
 import { prisma } from "@/lib/prisma";
+import {
+  getClientIp,
+  rateLimitResponse,
+  webhookLimiter,
+} from "@/lib/rate-limit";
+
+const MAX_WEBHOOK_BYTES = 262_144; // 256 KB
 
 interface RazorpayWebhookBody {
   event?: string;
@@ -26,7 +33,26 @@ interface RazorpayWebhookBody {
 }
 
 export async function POST(req: Request) {
+  const limit = await webhookLimiter.check(`razorpay:${getClientIp(req)}`);
+  if (!limit.allowed) {
+    return rateLimitResponse(limit);
+  }
+
+  const contentLen = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLen) && contentLen > MAX_WEBHOOK_BYTES) {
+    return NextResponse.json(
+      { error: "Webhook payload exceeds size limit" },
+      { status: 413 }
+    );
+  }
+
   const rawBody = await req.text();
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_WEBHOOK_BYTES) {
+    return NextResponse.json(
+      { error: "Webhook payload exceeds size limit" },
+      { status: 413 }
+    );
+  }
   const secret = getEnv().RAZORPAY_WEBHOOK_SECRET.trim();
 
   if (!secret) {
@@ -136,6 +162,10 @@ export async function POST(req: Request) {
     if (isPaymentError(err)) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    throw err;
+    console.error("POST /api/webhooks/razorpay error:", err);
+    return NextResponse.json(
+      { error: "Failed to process Razorpay webhook" },
+      { status: 500 }
+    );
   }
 }

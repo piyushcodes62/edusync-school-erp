@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "../next.config";
+import { NextRequest } from "next/server";
+import { middleware } from "@/middleware";
 import { GET as adminAnalyticsGet } from "@/app/api/admin/analytics/route";
 import { GET as adminAuditLogsGet } from "@/app/api/admin/audit-logs/route";
 import { POST as adminNoticesPost } from "@/app/api/admin/notices/route";
@@ -18,6 +20,7 @@ import { GET as admissionStatusGet } from "@/app/api/admissions/[id]/route";
 import { POST as admissionsPost } from "@/app/api/admissions/route";
 import { POST as changePasswordPost } from "@/app/api/auth/change-password/route";
 import { POST as loginPost } from "@/app/api/auth/login/route";
+import { POST as logoutPost } from "@/app/api/auth/logout/route";
 import { POST as cronMonthEndPost } from "@/app/api/cron/month-end-fees/route";
 import { GET as fileDownloadGet } from "@/app/api/files/[id]/route";
 import { POST as fileUploadPost } from "@/app/api/files/upload/route";
@@ -53,14 +56,25 @@ import { POST as cashfreeWebhookPost } from "@/app/api/webhooks/cashfree/route";
 import { POST as razorpayWebhookPost } from "@/app/api/webhooks/razorpay/route";
 import { hashPassword } from "@/lib/auth";
 import { ADMISSION_ACCESS_COOKIE_NAME, MAX_UPLOAD_BYTES } from "@/lib/constants";
+import {
+  getSchoolBillingMonth,
+  getSchoolTodayIsoDate,
+  isSchoolLastDayOfMonth,
+} from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
-import { getClientIp, resetRateLimiter } from "@/lib/rate-limit";
+import {
+  DistributedRateLimiter,
+  getClientIp,
+  resetRateLimiter,
+} from "@/lib/rate-limit";
 import { getUploadStorageDir } from "@/lib/upload";
 import {
   buildRequest,
   createValidJpegBytes,
   createValidPdfBytes,
   createValidPngBytes,
+  extractAdmissionCookie,
+  extractSessionCookie,
   loginAs,
   nextTestIp,
   resetSeedBaselineState,
@@ -428,7 +442,7 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
     }
   });
 
-  it("locks account with 423 after 5 consecutive failed logins and records AUTH_FAILURE + AUTH_LOCKOUT in AuditLog", async () => {
+  it("locks account after 5 consecutive failed logins with uniform anti-enumeration 401 and records AUTH_FAILURE + AUTH_LOCKOUT in AuditLog", async () => {
     const email = `locktest-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
     const pwHash = await hashPassword("ValidPass@123");
     const user = await prisma.user.create({
@@ -459,16 +473,18 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
         body: { identifier: email, password: "WrongPassword!1" },
       })
     );
-    expect(fifthRes.status).toBe(423);
+    expect(fifthRes.status).toBe(401);
+    const fifthJson = (await fifthRes.json()) as { lockedUntil?: unknown };
+    expect(fifthJson.lockedUntil).toBeUndefined();
 
-    // Subsequent login even with correct password must remain locked (423)
+    // Subsequent login even with correct password must remain blocked with uniform 401
     const lockedCorrectRes = await loginPost(
       buildRequest("/api/auth/login", {
         method: "POST",
         body: { identifier: email, password: "ValidPass@123" },
       })
     );
-    expect(lockedCorrectRes.status).toBe(423);
+    expect(lockedCorrectRes.status).toBe(401);
 
     const logs = await prisma.auditLog.findMany({
       where: { targetId: user.id },
@@ -479,7 +495,7 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
     expect(actions).toContain("AUTH_LOCKOUT");
   });
 
-  it("blocks protected routes with 403 PASSWORD_CHANGE_REQUIRED when mustChangePassword=true until password is changed", async () => {
+  it("blocks protected routes with 403 PASSWORD_CHANGE_REQUIRED when mustChangePassword=true until password is changed, then rotates & revokes old cookie", async () => {
     const email = `firstlogin-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
     const initialPw = "TempPass@1234";
     const newPw = "UpdatedPass@5678";
@@ -515,15 +531,22 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
       })
     );
     expect(changeRes.status).toBe(200);
+    const rotatedCookie = extractSessionCookie(changeRes);
 
     const refreshedUser = await prisma.user.findUniqueOrThrow({
       where: { id: user.id },
     });
     expect(refreshedUser.mustChangePassword).toBe(false);
 
+    // Old pre-change cookie is revoked (401) while rotated cookie works
+    const oldCookieRes = await portalOverviewGet(
+      buildRequest("/api/portal/overview", { cookie })
+    );
+    expect(oldCookieRes.status).toBe(401);
+
     // Verify password change is no longer blocking requireAuth (403 "No student linked" instead of PASSWORD_CHANGE_REQUIRED)
     const afterRes = await portalOverviewGet(
-      buildRequest("/api/portal/overview", { cookie })
+      buildRequest("/api/portal/overview", { cookie: rotatedCookie })
     );
     const afterJson = (await afterRes.json()) as { error?: string };
     expect(afterJson.error).not.toBe("PASSWORD_CHANGE_REQUIRED");
@@ -701,6 +724,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       })
     );
     expect(adm1Res.status).toBe(201);
+    const adm1Cookie = extractAdmissionCookie(adm1Res);
     const adm1Json = (await adm1Res.json()) as {
       application: { id: string };
       transaction: { id: string };
@@ -749,6 +773,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const admHijackProof = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: adm1Cookie,
         body: {
           transactionId: adm1Json.transaction.id,
           utrNumber: `UTRADM${Date.now()}1`,
@@ -761,6 +786,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const admModuleProof = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: adm1Cookie,
         body: {
           transactionId: adm1Json.transaction.id,
           utrNumber: `UTRADM${Date.now()}2`,
@@ -840,6 +866,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       })
     );
     expect(admRes.status).toBe(201);
+    const admCookie = extractAdmissionCookie(admRes);
     const admJson = (await admRes.json()) as {
       application: { id: string };
       transaction: { id: string };
@@ -852,6 +879,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const submit1 = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: admCookie,
         body: {
           transactionId: admJson.transaction.id,
           utrNumber: utr1,
@@ -876,6 +904,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const retryRes = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: admCookie,
         body: {
           transactionId: admJson.transaction.id,
           utrNumber: utr2,
@@ -920,6 +949,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const postConfirmRetry = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: admCookie,
         body: {
           targetType: "ADMISSION",
           admissionId: admJson.application.id,
@@ -947,6 +977,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       })
     );
     expect(demoAdmRes.status).toBe(201);
+    const demoAdmCookie = extractAdmissionCookie(demoAdmRes);
     const demoAdmJson = (await demoAdmRes.json()) as {
       application: { id: string };
       transaction: { id: string };
@@ -957,6 +988,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const demoUtrSubmit = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: demoAdmCookie,
         body: {
           transactionId: demoAdmJson.transaction.id,
           utrNumber: `UTRDEMOREJ${Date.now()}`,
@@ -978,6 +1010,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const demoRetryRes = await demoPayPost(
       buildRequest("/api/payments/demo", {
         method: "POST",
+        cookie: demoAdmCookie,
         body: {
           targetType: "ADMISSION",
           admissionId: demoAdmJson.application.id,
@@ -1262,6 +1295,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       })
     );
     expect(admRes.status).toBe(201);
+    const admCookie = extractAdmissionCookie(admRes);
     const admJson = (await admRes.json()) as {
       application: { id: string };
       transaction: { id: string };
@@ -1273,6 +1307,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     const utrRes = await utrPayPost(
       buildRequest("/api/payments/utr", {
         method: "POST",
+        cookie: admCookie,
         body: {
           transactionId: admJson.transaction.id,
           utrNumber: utrCode,
@@ -1672,12 +1707,16 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     const resultsIp = nextTestIp();
     for (let i = 0; i < 20; i++) {
       const r = await publicResultsGet(
-        buildRequest("/api/results?schoolId=SCH-2026-0001", { ip: resultsIp })
+        buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2015-05-14", {
+          ip: resultsIp,
+        })
       );
       expect(r.status).toBe(200);
     }
     const results429 = await publicResultsGet(
-      buildRequest("/api/results?schoolId=SCH-2026-0001", { ip: resultsIp })
+      buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2015-05-14", {
+        ip: resultsIp,
+      })
     );
     expect(results429.status).toBe(429);
 
@@ -1767,11 +1806,21 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     );
     expect(patchRes.status).toBe(200);
 
-    // Check DOB enforcement when requireDobForResults=true
+    // Mandatory DOB enforcement + uniform anti-enumeration errors
     const missingDobRes = await publicResultsGet(
       buildRequest("/api/results?schoolId=SCH-2026-0001")
     );
-    expect(missingDobRes.status).toBe(403);
+    expect(missingDobRes.status).toBe(400);
+
+    const wrongDobRes = await publicResultsGet(
+      buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2000-01-01")
+    );
+    const missingStudentRes = await publicResultsGet(
+      buildRequest("/api/results?schoolId=SCH-2026-9999&dob=2000-01-01")
+    );
+    expect(wrongDobRes.status).toBe(404);
+    expect(missingStudentRes.status).toBe(404);
+    expect(await wrongDobRes.json()).toEqual(await missingStudentRes.json());
 
     const matchingDobRes = await publicResultsGet(
       buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2015-05-14")
@@ -1780,15 +1829,6 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     const resultJson = (await matchingDobRes.json()) as Record<string, unknown>;
     expect(JSON.stringify(resultJson)).not.toContain("parent.aarav@edusync.school");
     expect(JSON.stringify(resultJson)).not.toContain("+919811110001");
-
-    // Restore requireDobForResults: false
-    await adminSettingsPatch(
-      buildRequest("/api/admin/settings", {
-        method: "PATCH",
-        cookie: adminCookie,
-        body: { requireDobForResults: false },
-      })
-    );
 
     const auditRes = await adminAuditLogsGet(
       buildRequest("/api/admin/audit-logs?action=SETTINGS_UPDATED", {
@@ -1836,6 +1876,7 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
       })
     );
     expect(admRes.status).toBe(201);
+    const admCookie = extractAdmissionCookie(admRes);
     const admJson = (await admRes.json()) as {
       application: { id: string };
       transaction: { id: string };
@@ -1846,6 +1887,7 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
     const settleRes = await demoPayPost(
       buildRequest("/api/payments/demo", {
         method: "POST",
+        cookie: admCookie,
         body: { transactionId: admJson.transaction.id },
       })
     );
@@ -1881,6 +1923,7 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
       })
     );
     expect(pwRes.status).toBe(200);
+    const rotatedParentCookie = extractSessionCookie(pwRes);
 
     const admId = admJson.application.id;
     const token = settleJson.receiptToken;
@@ -1933,7 +1976,7 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
     await expectValidPdfResponse(
       await admissionReceiptGet(
         buildRequest(`/api/admissions/${admId}/receipt`, {
-          cookie: newParentCookie,
+          cookie: rotatedParentCookie,
         }),
         { params: Promise.resolve({ id: admId }) }
       )
@@ -1987,7 +2030,7 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
     await expectValidPdfResponse(
       await admissionIdCardGet(
         buildRequest(`/api/admissions/${admId}/id-card`, {
-          cookie: newParentCookie,
+          cookie: rotatedParentCookie,
         }),
         { params: Promise.resolve({ id: admId }) }
       )
@@ -2108,53 +2151,44 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
       )
     );
 
-    // 7. GET /api/results/pdf with requireDobForResults=true (using nextTestIp())
-    try {
-      const enableDobRes = await adminSettingsPatch(
-        buildRequest("/api/admin/settings", {
-          method: "PATCH",
-          cookie: adminCookie,
-          body: { requireDobForResults: true },
-        })
-      );
-      expect(enableDobRes.status).toBe(200);
-
-      expect(
-        (
-          await publicResultsPdfGet(
-            buildRequest("/api/results/pdf?schoolId=SCH-2026-0001", {
-              ip: nextTestIp(),
-            })
-          )
-        ).status
-      ).toBe(403);
-      expect(
-        (
-          await publicResultsPdfGet(
-            buildRequest(
-              "/api/results/pdf?schoolId=SCH-2026-0001&dob=2000-01-01",
-              { ip: nextTestIp() }
-            )
-          )
-        ).status
-      ).toBe(403);
-      await expectValidPdfResponse(
+    // 7. GET /api/results/pdf enforces mandatory DOB & uniform 404 anti-enumeration
+    expect(
+      (
+        await publicResultsPdfGet(
+          buildRequest("/api/results/pdf?schoolId=SCH-2026-0001", {
+            ip: nextTestIp(),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
         await publicResultsPdfGet(
           buildRequest(
-            "/api/results/pdf?schoolId=SCH-2026-0001&dob=2015-05-14",
+            "/api/results/pdf?schoolId=SCH-2026-0001&dob=2000-01-01",
             { ip: nextTestIp() }
           )
         )
-      );
-    } finally {
-      await adminSettingsPatch(
-        buildRequest("/api/admin/settings", {
-          method: "PATCH",
-          cookie: adminCookie,
-          body: { requireDobForResults: false },
-        })
-      );
-    }
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await publicResultsPdfGet(
+          buildRequest(
+            "/api/results/pdf?schoolId=SCH-2026-9999&dob=2000-01-01",
+            { ip: nextTestIp() }
+          )
+        )
+      ).status
+    ).toBe(404);
+    await expectValidPdfResponse(
+      await publicResultsPdfGet(
+        buildRequest(
+          "/api/results/pdf?schoolId=SCH-2026-0001&dob=2015-05-14",
+          { ip: nextTestIp() }
+        )
+      )
+    );
   });
 });
 
@@ -2239,10 +2273,11 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
     expect(pendingJson.status).toBe("PENDING_PAYMENT");
     expect(pendingJson.receiptToken).toBeNull();
 
-    // Settle via Demo Pay
+    // Settle via Demo Pay (with applicant admission cookie)
     const settleRes = await demoPayPost(
       buildRequest("/api/payments/demo", {
         method: "POST",
+        cookie: admissionAccessCookie,
         body: { transactionId: admJson.transaction.id },
       })
     );
@@ -2389,5 +2424,229 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
       }
     }
     expect(sawRateLimited).toBe(true);
+  });
+});
+
+describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, Replay, Nonce CSP, IST Dates)", () => {
+  it("revokes JWT sessions immediately on POST /api/auth/logout and rejects token reuse", async () => {
+    const { cookie } = await loginAs("admin@edusync.school", "Admin@123456");
+
+    const beforeRes = await adminSettingsGet(
+      buildRequest("/api/admin/settings", { cookie })
+    );
+    expect(beforeRes.status).toBe(200);
+
+    const logoutRes = await logoutPost(
+      buildRequest("/api/auth/logout", {
+        method: "POST",
+        cookie,
+      })
+    );
+    expect(logoutRes.status).toBe(200);
+
+    // Reusing the logged-out JWT cookie must be rejected with 401
+    const afterRes = await adminSettingsGet(
+      buildRequest("/api/admin/settings", { cookie })
+    );
+    expect(afterRes.status).toBe(401);
+  });
+
+  it("prevents account enumeration across nonexistent vs deactivated vs locked users on login", async () => {
+    const email = `enum-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const pwHash = await hashPassword("ValidPass@123");
+    const inactiveUser = await prisma.user.create({
+      data: {
+        email,
+        name: "Inactive Enum User",
+        passwordHash: pwHash,
+        role: "TEACHER",
+        isActive: false,
+      },
+    });
+    cleanupUsers.push(inactiveUser.id);
+
+    const unknownRes = await loginPost(
+      buildRequest("/api/auth/login", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: { identifier: "nobody-here@edusync.school", password: "ValidPass@123" },
+      })
+    );
+    const deactivatedRes = await loginPost(
+      buildRequest("/api/auth/login", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: { identifier: email, password: "ValidPass@123" },
+      })
+    );
+
+    expect(unknownRes.status).toBe(401);
+    expect(deactivatedRes.status).toBe(401);
+    expect(await unknownRes.json()).toEqual(await deactivatedRes.json());
+  });
+
+  it("blocks unauthenticated admission UTR/demo settlement without edusync_admission_token cookie and blocks demo pay when VERCEL_ENV === 'production'", async () => {
+    const admRes = await admissionsPost(
+      buildRequest("/api/admissions", {
+        method: "POST",
+        body: {
+          studentName: "Token Guard Student",
+          dob: "2016-04-12",
+          gender: "MALE",
+          classId: "class_grade5_a",
+          parentName: "Token Guard Parent",
+          parentWhatsapp: "+919822220088",
+          parentEmail: `tguard-${crypto.randomUUID().slice(0, 8)}@edusync.school`,
+          address: "100 Cookie Road",
+        },
+      })
+    );
+    expect(admRes.status).toBe(201);
+    const admJson = (await admRes.json()) as {
+      application: { id: string };
+      transaction: { id: string };
+    };
+    cleanupAdmissions.push(admJson.application.id);
+    cleanupTransactions.push(admJson.transaction.id);
+
+    // Without admission cookie -> 401
+    const unauthUtr = await utrPayPost(
+      buildRequest("/api/payments/utr", {
+        method: "POST",
+        body: {
+          transactionId: admJson.transaction.id,
+          utrNumber: `UTRUNAUTH${Date.now()}`,
+        },
+      })
+    );
+    expect(unauthUtr.status).toBe(401);
+
+    const unauthDemo = await demoPayPost(
+      buildRequest("/api/payments/demo", {
+        method: "POST",
+        body: { transactionId: admJson.transaction.id },
+      })
+    );
+    expect(unauthDemo.status).toBe(401);
+
+    // VERCEL_ENV=production hard-blocks demo payments even if ENABLE_DEMO_PAYMENTS=true
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    const prevDemo = process.env.ENABLE_DEMO_PAYMENTS;
+    try {
+      process.env.VERCEL_ENV = "production";
+      process.env.ENABLE_DEMO_PAYMENTS = "true";
+      const prodDemoRes = await demoPayPost(
+        buildRequest("/api/payments/demo", {
+          method: "POST",
+          body: { transactionId: admJson.transaction.id },
+        })
+      );
+      expect(prodDemoRes.status).toBe(403);
+    } finally {
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+      process.env.ENABLE_DEMO_PAYMENTS = prevDemo;
+    }
+  });
+
+  it("rejects stale Cashfree webhook timestamps (>5m replay) and oversized webhook payloads (413)", async () => {
+    const prevCf = process.env.CASHFREE_WEBHOOK_SECRET;
+    try {
+      const secret = "cf_replay_test_secret_2026";
+      process.env.CASHFREE_WEBHOOK_SECRET = secret;
+
+      const staleTs = String(Math.floor((Date.now() - 10 * 60 * 1000) / 1000));
+      const payload = JSON.stringify({
+        type: "PAYMENT_SUCCESS_WEBHOOK",
+        data: {
+          order: { order_id: "ord_1", order_amount: 2500 },
+          payment: { cf_payment_id: "cf_1", payment_status: "SUCCESS" },
+        },
+      });
+      const sig = signCashfreePayload(payload, staleTs, secret);
+
+      const staleRes = await cashfreeWebhookPost(
+        buildRequest("/api/webhooks/cashfree", {
+          method: "POST",
+          rawBody: payload,
+          headers: {
+            "x-webhook-timestamp": staleTs,
+            "x-webhook-signature": sig,
+          },
+        })
+      );
+      expect(staleRes.status).toBe(401);
+
+      const hugeBody = "x".repeat(300_000);
+      const hugeRes = await razorpayWebhookPost(
+        buildRequest("/api/webhooks/razorpay", {
+          method: "POST",
+          rawBody: hugeBody,
+        })
+      );
+      expect(hugeRes.status).toBe(413);
+    } finally {
+      process.env.CASHFREE_WEBHOOK_SECRET = prevCf;
+    }
+  });
+
+  it("rejects cookie-authenticated mutations missing Origin/Referer/Sec-Fetch-Site (403 CSRF)", async () => {
+    const res = await adminSettingsPatch(
+      buildRequest("/api/admin/settings", {
+        method: "PATCH",
+        cookie: adminCookie,
+        origin: null,
+        body: { schoolName: "CSRF Blocked" },
+      })
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("handles Upstash Redis failures conservatively instead of silently disabling rate limiting", async () => {
+    const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+    const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+    const prevUseUpstash = process.env.VITEST_USE_UPSTASH;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Redis connection refused"));
+
+    try {
+      process.env.UPSTASH_REDIS_REST_URL = "https://mock.upstash.io";
+      process.env.UPSTASH_REDIS_REST_TOKEN = "mock_token_123456";
+      process.env.VITEST_USE_UPSTASH = "true";
+
+      const limiter = new DistributedRateLimiter("test_failover", 4, 60_000);
+      // Conservative degraded memory fallback allows half limit (2) and rejects the 3rd
+      expect((await limiter.check("ip-1")).allowed).toBe(true);
+      expect((await limiter.check("ip-1")).allowed).toBe(true);
+      expect((await limiter.check("ip-1")).allowed).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+      else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+      if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+      if (prevUseUpstash === undefined) delete process.env.VITEST_USE_UPSTASH;
+      else process.env.VITEST_USE_UPSTASH = prevUseUpstash;
+    }
+  });
+
+  it("issues per-request nonce CSP in middleware and evaluates dates in Asia/Kolkata IST", () => {
+    const req = new NextRequest("https://edusync.example/login", {
+      headers: { "x-forwarded-proto": "https" },
+    });
+    const res = middleware(req);
+    const csp = res.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("script-src 'self' 'nonce-");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+
+    // 2026-01-31T19:00:00Z is 2026-02-01 00:30 IST
+    const istNextDay = new Date("2026-01-31T19:00:00.000Z");
+    expect(getSchoolTodayIsoDate(istNextDay)).toBe("2026-02-01");
+    expect(getSchoolBillingMonth(istNextDay)).toBe("2026-02");
+    expect(isSchoolLastDayOfMonth(istNextDay)).toBe(false);
+    // 2026-01-31T18:00:00Z is 2026-01-31 23:30 IST (last day of Jan in IST)
+    expect(isSchoolLastDayOfMonth(new Date("2026-01-31T18:00:00.000Z"))).toBe(true);
   });
 });

@@ -54,6 +54,10 @@ export async function POST(
     if (err instanceof WhatsAppLogNotFoundError) {
       return NextResponse.json({ error: err.message }, { status: 404 });
     }
-    throw err;
+    console.error("POST /api/admin/whatsapp/[id]/retry error:", err);
+    return NextResponse.json(
+      { error: "Failed to retry WhatsApp delivery" },
+      { status: 500 }
+    );
   }
 }

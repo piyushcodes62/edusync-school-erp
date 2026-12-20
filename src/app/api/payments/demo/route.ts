@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createReceiptToken, requireAuth } from "@/lib/auth";
+import {
+  createReceiptToken,
+  getSessionUserFromRequest,
+  requireAuth,
+  verifyAdmissionAccessCookie,
+} from "@/lib/auth";
 import {
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
@@ -87,6 +92,16 @@ export async function POST(req: Request) {
         targetType === PAYMENT_TARGET_TYPES.ADMISSION &&
         admissionId
       ) {
+        const hasCookie = await verifyAdmissionAccessCookie(req, admissionId);
+        if (!hasCookie) {
+          const sessionUser = await getSessionUserFromRequest(req);
+          if (!sessionUser) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+          }
+          if (sessionUser.role !== ROLES.ADMIN) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+          }
+        }
         const createdTx = await createAdmissionPaymentTransaction({
           admissionId,
           method: PAYMENT_METHODS.DEMO,
@@ -127,22 +142,36 @@ export async function POST(req: Request) {
             { status: 403 }
           );
         }
-      } else if (
-        existingTx.targetType === PAYMENT_TARGET_TYPES.ADMISSION &&
-        (existingTx.status === PAYMENT_STATUSES.REJECTED ||
-          existingTx.status === PAYMENT_STATUSES.FAILED)
-      ) {
+      } else if (existingTx.targetType === PAYMENT_TARGET_TYPES.ADMISSION) {
         if (!existingTx.admissionId) {
           return NextResponse.json(
             { error: "Admission application not found" },
             { status: 404 }
           );
         }
-        const createdTx = await createAdmissionPaymentTransaction({
-          admissionId: existingTx.admissionId,
-          method: PAYMENT_METHODS.DEMO,
-        });
-        resolvedTransactionId = createdTx.id;
+        const hasCookie = await verifyAdmissionAccessCookie(
+          req,
+          existingTx.admissionId
+        );
+        if (!hasCookie) {
+          const sessionUser = await getSessionUserFromRequest(req);
+          if (!sessionUser) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+          }
+          if (sessionUser.role !== ROLES.ADMIN) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+          }
+        }
+        if (
+          existingTx.status === PAYMENT_STATUSES.REJECTED ||
+          existingTx.status === PAYMENT_STATUSES.FAILED
+        ) {
+          const createdTx = await createAdmissionPaymentTransaction({
+            admissionId: existingTx.admissionId,
+            method: PAYMENT_METHODS.DEMO,
+          });
+          resolvedTransactionId = createdTx.id;
+        }
       }
     }
 
@@ -177,6 +206,10 @@ export async function POST(req: Request) {
     if (isPaymentError(err)) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    throw err;
+    console.error("POST /api/payments/demo error:", err);
+    return NextResponse.json(
+      { error: "Demo payment settlement failed" },
+      { status: 500 }
+    );
   }
 }

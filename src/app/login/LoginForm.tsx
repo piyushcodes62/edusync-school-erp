@@ -18,43 +18,13 @@ import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 
-interface DemoAccount {
+export interface DemoAccount {
   label: string;
   roleLabel: string;
   identifier: string;
   password: string;
   hint?: string;
 }
-
-const DEMO_ACCOUNTS: DemoAccount[] = [
-  {
-    label: "Admin",
-    roleLabel: "ADMIN",
-    identifier: "admin@edusync.school",
-    password: "Admin@123456",
-  },
-  {
-    label: "Teacher 1 (Anita)",
-    roleLabel: "TEACHER",
-    identifier: "anita.sharma@edusync.school",
-    password: "Teacher@1234",
-    hint: "Grade 5 - A (Math, Sci)",
-  },
-  {
-    label: "Teacher 2 (Rahul)",
-    roleLabel: "TEACHER",
-    identifier: "rahul.verma@edusync.school",
-    password: "Teacher@1234",
-    hint: "Grade 6 - A (Eng, CS)",
-  },
-  {
-    label: "Parent (Aarav)",
-    roleLabel: "PARENT_STUDENT",
-    identifier: "parent.aarav@edusync.school",
-    password: "Parent@1234",
-    hint: "Or use School ID: SCH-2026-0001",
-  },
-];
 
 function getRoleRedirect(role: string): string {
   if (role === "ADMIN") return "/admin";
@@ -63,14 +33,15 @@ function getRoleRedirect(role: string): string {
 }
 
 export function LoginForm({
-  showDemoCredentials,
+  demoAccounts,
   currentUser,
   schoolName,
 }: {
-  showDemoCredentials: boolean;
+  demoAccounts: DemoAccount[];
   currentUser: { name: string; role: string } | null;
   schoolName: string;
 }) {
+  const showDemoCredentials = demoAccounts.length > 0;
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -290,7 +261,7 @@ export function LoginForm({
                 }
               />
               <CardBody className="space-y-3">
-                {DEMO_ACCOUNTS.map((acct) => (
+                {demoAccounts.map((acct) => (
                   <div
                     key={acct.identifier}
                     className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs"

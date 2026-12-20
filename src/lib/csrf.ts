@@ -54,6 +54,19 @@ export function verifySameOrigin(req: Request): boolean {
     }
   }
 
+  if (
+    secFetchSite === "same-origin" ||
+    secFetchSite === "same-site" ||
+    secFetchSite === "none"
+  ) {
+    return true;
+  }
+
+  // Cookie-authenticated mutations or production browser requests must send Origin/Referer/Sec-Fetch-Site
+  if (req.headers.get("cookie") || process.env.NODE_ENV === "production") {
+    return false;
+  }
+
   return true;
 }
 

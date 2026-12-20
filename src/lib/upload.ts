@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { get as getBlob, put as putBlob } from "@vercel/blob";
 import {
   ALLOWED_UPLOAD_MIMES,
   AllowedUploadMime,
@@ -10,6 +11,21 @@ import {
 } from "@/lib/constants";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+
+const BLOB_UPLOAD_PREFIX = "edusync-uploads/";
+
+function isPrivateBlobStorageEnabled(): boolean {
+  if (
+    (process.env.NODE_ENV === "test" || Boolean(process.env.VITEST)) &&
+    process.env.VITEST_USE_BLOB !== "true"
+  ) {
+    return false;
+  }
+  const env = getEnv();
+  return Boolean(
+    env.BLOB_READ_WRITE_TOKEN.trim() || env.BLOB_STORE_ID.trim()
+  );
+}
 
 export class UploadError extends Error {
   status: number;
@@ -178,10 +194,23 @@ export async function saveValidatedUpload(input: SaveValidatedUploadInput) {
   const storageKey = `${crypto.randomUUID()}.${ext}`;
   const originalName = sanitizeOriginalFilename(file.name || `upload.${ext}`);
 
-  const storageDir = getUploadStorageDir();
-  await fs.mkdir(storageDir, { recursive: true });
-  const targetPath = resolveStoredFilePath(storageKey);
-  await fs.writeFile(targetPath, bytes);
+  if (isPrivateBlobStorageEnabled()) {
+    const exactBuffer = Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength
+    );
+    await putBlob(`${BLOB_UPLOAD_PREFIX}${storageKey}`, exactBuffer, {
+      access: "private",
+      addRandomSuffix: false,
+      contentType: mimeType,
+    });
+  } else {
+    const storageDir = getUploadStorageDir();
+    await fs.mkdir(storageDir, { recursive: true });
+    const targetPath = resolveStoredFilePath(storageKey);
+    await fs.writeFile(targetPath, bytes);
+  }
 
   const record = await prisma.uploadedFile.create({
     data: {
@@ -204,6 +233,21 @@ export async function readStoredFileBytes(
 ): Promise<Uint8Array | null> {
   if (!STORAGE_KEY_REGEX.test(storageKey)) {
     throw new UploadError(400, "Invalid file storage key");
+  }
+
+  if (isPrivateBlobStorageEnabled()) {
+    try {
+      const result = await getBlob(`${BLOB_UPLOAD_PREFIX}${storageKey}`, {
+        access: "private",
+      });
+      if (!result || result.statusCode !== 200 || !result.stream) {
+        return null;
+      }
+      const arrayBuf = await new Response(result.stream).arrayBuffer();
+      return new Uint8Array(arrayBuf);
+    } catch {
+      return null;
+    }
   }
 
   const filePath = resolveStoredFilePath(storageKey);

@@ -5,6 +5,11 @@ import {
   ROLES,
   STUDENT_STATUSES,
 } from "@/lib/constants";
+import {
+  computeSchoolDueDateForMonth,
+  getSchoolBillingMonth,
+  isSchoolLastDayOfMonth,
+} from "@/lib/dates";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import { buildUpiPaymentData } from "@/lib/upi";
@@ -12,27 +17,15 @@ import { billingMonthSchema } from "@/lib/validators";
 import { FeeBreakdownItem, sendMonthlyFeeNotice } from "@/lib/whatsapp";
 
 export function isLastDayOfMonth(date = new Date()): boolean {
-  const tomorrow = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate() + 1
-  );
-  return tomorrow.getDate() === 1;
+  return isSchoolLastDayOfMonth(date);
 }
 
 function getCurrentBillingMonth(date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
+  return getSchoolBillingMonth(date);
 }
 
 function computeDueDateForMonth(billingMonth: string, monthlyDueDay: number): Date {
-  const [yStr, mStr] = billingMonth.split("-");
-  const year = Number(yStr);
-  const monthIndex = Number(mStr) - 1;
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-  const clampedDay = Math.min(Math.max(1, monthlyDueDay), daysInMonth);
-  return new Date(year, monthIndex, clampedDay, 23, 59, 59, 999);
+  return computeSchoolDueDateForMonth(billingMonth, monthlyDueDay);
 }
 
 function parseBreakdownItems(rawJson: string): FeeBreakdownItem[] {

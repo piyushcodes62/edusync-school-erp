@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAuth } from "@/lib/auth";
+import {
+  getSessionUserFromRequest,
+  requireAuth,
+  verifyAdmissionAccessCookie,
+} from "@/lib/auth";
 import { PAYMENT_TARGET_TYPES, ROLES } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
 import { isPaymentError, submitUtrForTransaction } from "@/lib/payments";
@@ -61,10 +65,12 @@ export async function POST(req: Request) {
   let requiresParentAuth =
     targetType === PAYMENT_TARGET_TYPES.FEE_INVOICE || Boolean(feeInvoiceId);
 
+  let resolvedAdmissionId: string | null = admissionId ?? null;
+
   if (!requiresParentAuth && transactionId) {
     const tx = await prisma.paymentTransaction.findUnique({
       where: { id: transactionId },
-      select: { id: true, targetType: true },
+      select: { id: true, targetType: true, admissionId: true },
     });
     if (!tx) {
       return NextResponse.json(
@@ -74,6 +80,8 @@ export async function POST(req: Request) {
     }
     if (tx.targetType === PAYMENT_TARGET_TYPES.FEE_INVOICE) {
       requiresParentAuth = true;
+    } else {
+      resolvedAdmissionId = tx.admissionId ?? resolvedAdmissionId;
     }
   }
 
@@ -82,6 +90,26 @@ export async function POST(req: Request) {
     const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
     if (!auth.ok) return auth.response;
     parentUserId = auth.user.id;
+  } else {
+    if (!resolvedAdmissionId) {
+      return NextResponse.json(
+        { error: "Admission reference is required" },
+        { status: 400 }
+      );
+    }
+    const hasCookie = await verifyAdmissionAccessCookie(
+      req,
+      resolvedAdmissionId
+    );
+    if (!hasCookie) {
+      const sessionUser = await getSessionUserFromRequest(req);
+      if (!sessionUser) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (sessionUser.role !== ROLES.ADMIN) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
   }
 
   try {
@@ -113,6 +141,10 @@ export async function POST(req: Request) {
     if (isPaymentError(err)) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    throw err;
+    console.error("POST /api/payments/utr error:", err);
+    return NextResponse.json(
+      { error: "Failed to submit UTR reference" },
+      { status: 500 }
+    );
   }
 }

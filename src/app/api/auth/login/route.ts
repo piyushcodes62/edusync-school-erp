@@ -19,6 +19,11 @@ import {
   rateLimitResponse,
 } from "@/lib/rate-limit";
 
+const UNIFORM_LOGIN_ERROR = "Invalid email/School ID or password";
+// Cost-12 bcrypt hash for constant-time comparison when identifier is unknown
+const DUMMY_BCRYPT_HASH =
+  "$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW";
+
 const loginBodySchema = z
   .object({
     identifier: z.string().trim().min(1, "Email or School ID is required").max(254),
@@ -69,19 +74,19 @@ export async function POST(req: Request) {
   }
 
   if (!user) {
+    // Run dummy bcrypt comparison to prevent username enumeration timing attacks
+    await verifyPassword(password, DUMMY_BCRYPT_HASH);
     await recordAuditLog({
       action: AUDIT_ACTIONS.AUTH_FAILURE,
       targetEntity: "User",
       details: { identifier, reason: "USER_NOT_FOUND" },
       req,
     });
-    return NextResponse.json(
-      { error: "Invalid credentials" },
-      { status: 401 }
-    );
+    return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
 
   if (!user.isActive) {
+    await verifyPassword(password, DUMMY_BCRYPT_HASH);
     await recordAuditLog({
       actorUserId: user.id,
       actorRole: user.role,
@@ -91,29 +96,24 @@ export async function POST(req: Request) {
       details: { reason: "ACCOUNT_DEACTIVATED" },
       req,
     });
-    return NextResponse.json(
-      { error: "Account is deactivated" },
-      { status: 403 }
-    );
+    return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
 
   if (user.lockedUntil && user.lockedUntil > now) {
+    await verifyPassword(password, DUMMY_BCRYPT_HASH);
     await recordAuditLog({
       actorUserId: user.id,
       actorRole: user.role,
       action: AUDIT_ACTIONS.AUTH_FAILURE,
       targetEntity: "User",
       targetId: user.id,
-      details: { reason: "ACCOUNT_LOCKED", lockedUntil: user.lockedUntil.toISOString() },
-      req,
-    });
-    return NextResponse.json(
-      {
-        error: "Account is temporarily locked due to too many failed attempts",
+      details: {
+        reason: "ACCOUNT_LOCKED",
         lockedUntil: user.lockedUntil.toISOString(),
       },
-      { status: 423 }
-    );
+      req,
+    });
+    return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
 
   const passwordValid = await verifyPassword(password, user.passwordHash);
@@ -145,21 +145,7 @@ export async function POST(req: Request) {
       req,
     });
 
-    if (shouldLock) {
-      return NextResponse.json(
-        {
-          error:
-            "Account locked for 15 minutes due to 5 consecutive failed login attempts",
-          lockedUntil: lockedUntil!.toISOString(),
-        },
-        { status: 423 }
-      );
-    }
-
-    return NextResponse.json(
-      { error: "Invalid credentials" },
-      { status: 401 }
-    );
+    return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
 
   await prisma.user.update({

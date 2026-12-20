@@ -90,6 +90,10 @@ export async function PATCH(
         { status: 409 }
       );
     }
-    throw err;
+    console.error("PATCH /api/admin/classes/[id] error:", err);
+    return NextResponse.json(
+      { error: "Failed to update class" },
+      { status: 500 }
+    );
   }
 }

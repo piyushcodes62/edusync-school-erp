@@ -29,6 +29,7 @@ export async function GET(req: Request) {
       : statusParam ?? STUDENT_STATUSES.ACTIVE;
 
   const rows = await prisma.student.findMany({
+    take: 500,
     where: {
       ...(classId ? { classId } : {}),
       ...(effectiveStatus ? { status: effectiveStatus } : {}),

@@ -61,14 +61,14 @@ interface ResultsResponse {
 
 export function ResultsLookup({
   schoolName,
-  initialRequireDob,
+  initialRequireDob = true,
   initialTerms,
   initialSchoolId,
   initialTermId,
   showSampleHint,
 }: {
   schoolName: string;
-  initialRequireDob: boolean;
+  initialRequireDob?: boolean;
   initialTerms: TermOption[];
   initialSchoolId: string;
   initialTermId: string;
@@ -77,7 +77,7 @@ export function ResultsLookup({
   const [schoolId, setSchoolId] = useState(initialSchoolId);
   const [dob, setDob] = useState("");
   const [termId, setTermId] = useState(initialTermId);
-  const [requireDob, setRequireDob] = useState(initialRequireDob);
+  const requireDob = initialRequireDob || true;
   const [availableTerms, setAvailableTerms] = useState<TermOption[]>(initialTerms);
 
   const [loading, setLoading] = useState(false);
@@ -92,6 +92,10 @@ export function ResultsLookup({
     const cleanId = targetSchoolId.trim().toUpperCase();
     if (!cleanId) {
       setError("Please enter a Student School ID (e.g. SCH-2026-0001).");
+      return;
+    }
+    if (!targetDob.trim()) {
+      setError("Please enter the student's Date of Birth for verification.");
       return;
     }
 
@@ -110,9 +114,6 @@ export function ResultsLookup({
       };
 
       if (!res.ok) {
-        if (res.status === 403) {
-          setRequireDob(true);
-        }
         setResult(null);
         setError(data.error ?? "Unable to fetch published results.");
         return;
@@ -121,7 +122,6 @@ export function ResultsLookup({
       if (data.student && data.summary) {
         const typed = data as ResultsResponse;
         setResult(typed);
-        setRequireDob(typed.requireDobForResults);
         if (typed.terms.length > 0) {
           setAvailableTerms(typed.terms);
         }

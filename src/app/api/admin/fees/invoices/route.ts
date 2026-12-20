@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { INVOICE_STATUSES, ROLES, STUDENT_STATUSES } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
+import { computeSchoolDueDateForMonth } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
 import { billingMonthSchema } from "@/lib/validators";
 
@@ -18,12 +19,7 @@ function computeDueDateForMonth(
   billingMonth: string,
   monthlyDueDay: number
 ): Date {
-  const [yStr, mStr] = billingMonth.split("-");
-  const year = Number(yStr);
-  const monthIndex = Number(mStr) - 1;
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-  const clampedDay = Math.min(Math.max(1, monthlyDueDay), daysInMonth);
-  return new Date(year, monthIndex, clampedDay, 23, 59, 59, 999);
+  return computeSchoolDueDateForMonth(billingMonth, monthlyDueDay);
 }
 
 export async function GET(req: Request) {
@@ -48,6 +44,7 @@ export async function GET(req: Request) {
   }
 
   const invoices = await prisma.feeInvoice.findMany({
+    take: 200,
     where: {
       ...(billingMonth ? { billingMonth } : {}),
       ...(status ? { status } : {}),
@@ -134,45 +131,51 @@ export async function POST(req: Request) {
 
   const existingIds = new Set(existingInvoices.map((i) => i.studentId));
   const compactMonth = billingMonth.replace("-", "");
-  let createdCount = 0;
-  let skippedCount = 0;
-
-  for (const student of activeStudents) {
-    if (existingIds.has(student.id)) {
-      skippedCount += 1;
-      continue;
-    }
-
-    const baseAmountInr = student.schoolClass.monthlyFeeInr;
-    const breakdown = [
-      {
-        label: `Tuition Fee (${student.schoolClass.displayName})`,
-        amountInr: baseAmountInr,
-      },
-    ];
-    const invoiceRef = `FEE-${compactMonth}-${student.schoolId}`;
-
-    try {
-      await prisma.feeInvoice.create({
-        data: {
-          invoiceRef,
-          studentId: student.id,
-          billingMonth,
-          title: `Monthly Tuition Fee (${billingMonth})`,
-          breakdownJson: JSON.stringify(breakdown),
-          baseAmountInr,
-          lateFeeInr: 0,
-          totalAmountInr: baseAmountInr,
-          dueDate,
-          status:
-            now > dueDate ? INVOICE_STATUSES.OVERDUE : INVOICE_STATUSES.PENDING,
+  const toCreate = activeStudents
+    .filter((s) => !existingIds.has(s.id))
+    .map((student) => {
+      const baseAmountInr = student.schoolClass.monthlyFeeInr;
+      const breakdown = [
+        {
+          label: `Tuition Fee (${student.schoolClass.displayName})`,
+          amountInr: baseAmountInr,
         },
+      ];
+      return {
+        invoiceRef: `FEE-${compactMonth}-${student.schoolId}`,
+        studentId: student.id,
+        billingMonth,
+        title: `Monthly Tuition Fee (${billingMonth})`,
+        breakdownJson: JSON.stringify(breakdown),
+        baseAmountInr,
+        lateFeeInr: 0,
+        totalAmountInr: baseAmountInr,
+        dueDate,
+        status:
+          now > dueDate ? INVOICE_STATUSES.OVERDUE : INVOICE_STATUSES.PENDING,
+      };
+    });
+
+  let createdCount = 0;
+  if (toCreate.length > 0) {
+    try {
+      const batch = await prisma.feeInvoice.createMany({
+        data: toCreate,
       });
-      createdCount += 1;
+      createdCount = batch.count;
     } catch {
-      skippedCount += 1;
+      // Fallback for concurrent duplicate inserts across SQLite/PostgreSQL
+      for (const row of toCreate) {
+        try {
+          await prisma.feeInvoice.create({ data: row });
+          createdCount += 1;
+        } catch {
+          // skip duplicate
+        }
+      }
     }
   }
+  const skippedCount = activeStudents.length - createdCount;
 
   return NextResponse.json(
     {

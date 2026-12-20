@@ -68,6 +68,10 @@ export async function POST(req: Request) {
         { status: 409 }
       );
     }
-    throw err;
+    console.error("POST /api/admin/terms error:", err);
+    return NextResponse.json(
+      { error: "Failed to create exam term" },
+      { status: 500 }
+    );
   }
 }

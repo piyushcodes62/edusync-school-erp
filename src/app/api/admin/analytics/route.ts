@@ -7,33 +7,21 @@ import {
   ROLES,
   STUDENT_STATUSES,
 } from "@/lib/constants";
+import { getSchoolBillingMonth, getSchoolTodayIsoDate } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
-
-function formatLocalIsoDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function getCurrentBillingMonth(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
-}
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
 
   const now = new Date();
-  const todayStr = formatLocalIsoDate(now);
-  const currentMonth = getCurrentBillingMonth(now);
+  const todayStr = getSchoolTodayIsoDate(now);
+  const currentMonth = getSchoolBillingMonth(now);
 
   const [
     activeStudentsCount,
     todayRecords,
-    allInvoices,
+    invoiceGroups,
     recentAdmissions,
     defaulterInvoices,
     pendingVerificationsCount,
@@ -45,12 +33,10 @@ export async function GET(req: Request) {
       where: { date: todayStr },
       select: { status: true },
     }),
-    prisma.feeInvoice.findMany({
-      select: {
-        billingMonth: true,
-        totalAmountInr: true,
-        status: true,
-      },
+    prisma.feeInvoice.groupBy({
+      by: ["billingMonth", "status"],
+      _sum: { totalAmountInr: true },
+      _count: { _all: true },
       orderBy: { billingMonth: "asc" },
     }),
     prisma.admissionApplication.findMany({
@@ -74,6 +60,7 @@ export async function GET(req: Request) {
       },
     }),
     prisma.feeInvoice.findMany({
+      take: 200,
       where: {
         status: {
           in: [
@@ -145,29 +132,32 @@ export async function GET(req: Request) {
     }
   >();
 
-  for (const inv of allInvoices) {
-    const entry = monthlyMap.get(inv.billingMonth) ?? {
-      billingMonth: inv.billingMonth,
+  for (const grp of invoiceGroups) {
+    const entry = monthlyMap.get(grp.billingMonth) ?? {
+      billingMonth: grp.billingMonth,
       collectedInr: 0,
       pendingInr: 0,
       paidCount: 0,
       unpaidCount: 0,
     };
 
-    if (inv.status === INVOICE_STATUSES.PAID) {
-      entry.collectedInr += inv.totalAmountInr;
-      entry.paidCount += 1;
-      if (inv.billingMonth === currentMonth) {
-        currentMonthCollectedInr += inv.totalAmountInr;
+    const amount = grp._sum.totalAmountInr ?? 0;
+    const count = grp._count._all;
+
+    if (grp.status === INVOICE_STATUSES.PAID) {
+      entry.collectedInr += amount;
+      entry.paidCount += count;
+      if (grp.billingMonth === currentMonth) {
+        currentMonthCollectedInr += amount;
       }
     } else {
-      entry.pendingInr += inv.totalAmountInr;
-      entry.unpaidCount += 1;
-      if (inv.billingMonth === currentMonth) {
-        currentMonthPendingInr += inv.totalAmountInr;
+      entry.pendingInr += amount;
+      entry.unpaidCount += count;
+      if (grp.billingMonth === currentMonth) {
+        currentMonthPendingInr += amount;
       }
     }
-    monthlyMap.set(inv.billingMonth, entry);
+    monthlyMap.set(grp.billingMonth, entry);
   }
 
   const monthlySeries = Array.from(monthlyMap.values()).sort((a, b) =>

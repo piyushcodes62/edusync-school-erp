@@ -33,7 +33,7 @@ export default async function ResultsPage({
       <main className="flex-1">
         <ResultsLookup
           schoolName={ctx.schoolName}
-          initialRequireDob={ctx.requireDobForResults}
+          initialRequireDob={true}
           initialTerms={terms}
           initialSchoolId={typeof schoolId === "string" ? schoolId : ""}
           initialTermId={typeof termId === "string" ? termId : ""}

@@ -1,8 +1,18 @@
 import { NextResponse } from "next/server";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import {
+  getClientIp,
+  publicReadLimiter,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 
-export async function GET() {
+export async function GET(req: Request) {
+  const limit = await publicReadLimiter.check(getClientIp(req));
+  if (!limit.allowed) {
+    return rateLimitResponse(limit);
+  }
+
   const env = getEnv();
   const [settings, classes] = await Promise.all([
     prisma.schoolSettings.findUnique({ where: { id: "default" } }),
@@ -22,7 +32,7 @@ export async function GET() {
 
   return NextResponse.json({
     schoolName: settings?.schoolName ?? env.SCHOOL_NAME,
-    requireDobForResults: settings?.requireDobForResults ?? false,
+    requireDobForResults: true,
     classes,
   });
 }

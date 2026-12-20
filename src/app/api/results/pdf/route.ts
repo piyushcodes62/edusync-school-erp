@@ -15,10 +15,13 @@ import {
   schoolIdSchema,
 } from "@/lib/validators";
 
+const UNIFORM_RESULTS_NOT_FOUND =
+  "No published results found matching the provided School ID and Date of Birth";
+
 const resultsPdfQuerySchema = z
   .object({
     schoolId: schoolIdSchema,
-    dob: isoDateSchema.optional(),
+    dob: isoDateSchema,
     termId: idParamSchema.optional(),
   })
   .strict();
@@ -60,26 +63,11 @@ export async function GET(req: Request) {
     }),
   ]);
 
-  if (!student || student.status !== STUDENT_STATUSES.ACTIVE) {
+  if (!student || student.status !== STUDENT_STATUSES.ACTIVE || dob !== student.dob) {
     return NextResponse.json(
-      { error: "No active student found for that School ID" },
+      { error: UNIFORM_RESULTS_NOT_FOUND },
       { status: 404 }
     );
-  }
-
-  if (settings?.requireDobForResults) {
-    if (!dob) {
-      return NextResponse.json(
-        { error: "Date of birth verification is required to view results" },
-        { status: 403 }
-      );
-    }
-    if (dob !== student.dob) {
-      return NextResponse.json(
-        { error: "Date of birth does not match student records" },
-        { status: 403 }
-      );
-    }
   }
 
   const publishedMarks = await prisma.examMark.findMany({
@@ -100,7 +88,7 @@ export async function GET(req: Request) {
 
   if (publishedMarks.length === 0) {
     return NextResponse.json(
-      { error: "No published marks found for this student/term" },
+      { error: UNIFORM_RESULTS_NOT_FOUND },
       { status: 404 }
     );
   }
@@ -114,10 +102,10 @@ export async function GET(req: Request) {
     {
       schoolId: student.schoolId,
       name: student.name,
-      dob: student.dob,
-      gender: student.gender,
-      parentName: student.parentName,
-      parentWhatsapp: student.parentWhatsapp,
+      dob: "",
+      gender: "",
+      parentName: "",
+      parentWhatsapp: "",
     },
     {
       displayName: student.schoolClass.displayName,

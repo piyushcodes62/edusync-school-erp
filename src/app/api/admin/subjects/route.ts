@@ -92,6 +92,10 @@ export async function POST(req: Request) {
         { status: 409 }
       );
     }
-    throw err;
+    console.error("POST /api/admin/subjects error:", err);
+    return NextResponse.json(
+      { error: "Failed to create subject" },
+      { status: 500 }
+    );
   }
 }

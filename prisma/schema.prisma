@@ -13,7 +13,7 @@ model SchoolSettings {
   schoolCode           String   @default("SCH")
   upiId                String   @default("edusync@upi")
   payeeName            String   @default("EduSync Academy")
-  requireDobForResults Boolean  @default(false)
+  requireDobForResults Boolean  @default(true)
   lateFeePerDay        Int      @default(20)
   monthlyDueDay        Int      @default(10)
   updatedAt            DateTime @updatedAt

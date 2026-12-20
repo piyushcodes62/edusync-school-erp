@@ -167,9 +167,10 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
 
     await logoutThroughUi(page);
 
-    // Public /results lookup by School ID
+    // Public /results lookup by School ID + DOB
     await page.goto("/results");
     await page.locator("#schoolId").fill("SCH-2026-0001");
+    await page.locator("#dob").fill("2015-05-14");
     await page.getByRole("button", { name: /View Result/i }).click();
 
     await expect(page.getByText("Aarav Patel")).toBeVisible();
@@ -512,7 +513,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
           "Teacher@1234"
         );
         await expect(
-          lockedPage.getByText(/temporarily locked/i).first()
+          lockedPage.getByText(/Invalid email\/School ID or password/i).first()
         ).toBeVisible();
       } finally {
         await lockedContext.close();
@@ -522,25 +523,19 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
       rahulLocked = false;
       await expect(rahulRow).toContainText("UNLOCKED");
 
-      // Toggle requireDobForResults ON -> verify /results enforces DOB -> toggle OFF
-      const dobSwitch = page.getByRole("switch");
-      await expect(dobSwitch).toContainText(/DOB Verification: OFF/i);
-      await dobSwitch.click();
-      dobEnabled = true;
-      await expect(dobSwitch).toContainText(/DOB Verification: ON/i);
-
+      // Public /results lookup always requires School ID + DOB (uniform non-enumerating errors)
       await page.goto("/results");
       await expect(page.locator("#dob")).toHaveAttribute("required", "");
       const noDobApiRes = await page.request.get(
         "/api/results?schoolId=SCH-2026-0001"
       );
-      expect(noDobApiRes.status()).toBe(403);
+      expect(noDobApiRes.status()).toBe(400);
 
       await page.locator("#schoolId").fill("SCH-2026-0001");
       await page.locator("#dob").fill("2000-01-01");
       await page.getByRole("button", { name: /View Result/i }).click();
       await expect(
-        page.getByText(/does not match student records/i)
+        page.getByText(/No published results found matching/i)
       ).toBeVisible();
 
       await page.locator("#dob").fill("2015-05-14");
@@ -553,17 +548,12 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
       expect(publicPdfHref).toContain("/api/results/pdf");
       await expectPdfResponse(page, publicPdfHref!);
 
-      // Return to Admin Security & Audit Console -> toggle OFF & check AuditLog filter
+      // Verify Admin settings toggle & AuditLog filter
       await page.goto("/admin");
       await page.getByRole("tab", { name: /Security/i }).click();
-      await expect(page.getByRole("switch")).toContainText(
-        /DOB Verification: ON/i
-      );
-      await page.getByRole("switch").click();
-      dobEnabled = false;
-      await expect(page.getByRole("switch")).toContainText(
-        /DOB Verification: OFF/i
-      );
+      const dobSwitch = page.getByRole("switch");
+      await dobSwitch.click();
+      dobEnabled = true;
 
       const auditSection = page.locator("section", {
         hasText: "Immutable Security & Payment Audit Trail",
@@ -585,7 +575,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
       if (dobEnabled) {
         await page.request
           .patch("/api/admin/settings", {
-            data: { requireDobForResults: false },
+            data: { requireDobForResults: true },
           })
           .catch(() => undefined);
       }

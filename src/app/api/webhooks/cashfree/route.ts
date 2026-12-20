@@ -7,6 +7,23 @@ import {
   verifyCashfreeSignature,
 } from "@/lib/payments";
 import { prisma } from "@/lib/prisma";
+import {
+  getClientIp,
+  rateLimitResponse,
+  webhookLimiter,
+} from "@/lib/rate-limit";
+
+const MAX_WEBHOOK_BYTES = 262_144; // 256 KB
+const MAX_CASHFREE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000; // 5 minutes
+
+function isFreshWebhookTimestamp(rawTs: string | null): boolean {
+  if (!rawTs || !rawTs.trim()) return false;
+  const num = Number(rawTs.trim());
+  if (!Number.isFinite(num) || num <= 0) return false;
+  // Cashfree sends ms timestamps (13 digits) or epoch seconds (10 digits)
+  const tsMs = num < 10_000_000_000 ? num * 1000 : num;
+  return Math.abs(Date.now() - tsMs) <= MAX_CASHFREE_TIMESTAMP_SKEW_MS;
+}
 
 interface CashfreeWebhookBody {
   type?: string;
@@ -26,7 +43,27 @@ interface CashfreeWebhookBody {
 }
 
 export async function POST(req: Request) {
+  const limit = await webhookLimiter.check(`cashfree:${getClientIp(req)}`);
+  if (!limit.allowed) {
+    return rateLimitResponse(limit);
+  }
+
+  const contentLen = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLen) && contentLen > MAX_WEBHOOK_BYTES) {
+    return NextResponse.json(
+      { error: "Webhook payload exceeds size limit" },
+      { status: 413 }
+    );
+  }
+
   const rawBody = await req.text();
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_WEBHOOK_BYTES) {
+    return NextResponse.json(
+      { error: "Webhook payload exceeds size limit" },
+      { status: 413 }
+    );
+  }
+
   const secret = getEnv().CASHFREE_WEBHOOK_SECRET.trim();
 
   if (!secret) {
@@ -42,6 +79,13 @@ export async function POST(req: Request) {
   if (!verifyCashfreeSignature(rawBody, timestamp, signature, secret)) {
     return NextResponse.json(
       { error: "Invalid Cashfree webhook signature" },
+      { status: 401 }
+    );
+  }
+
+  if (!isFreshWebhookTimestamp(timestamp)) {
+    return NextResponse.json(
+      { error: "Stale or invalid Cashfree webhook timestamp" },
       { status: 401 }
     );
   }
@@ -140,6 +184,10 @@ export async function POST(req: Request) {
     if (isPaymentError(err)) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    throw err;
+    console.error("POST /api/webhooks/cashfree error:", err);
+    return NextResponse.json(
+      { error: "Failed to process Cashfree webhook" },
+      { status: 500 }
+    );
   }
 }

@@ -138,6 +138,10 @@ export async function POST(req: Request) {
     if (isUploadError(err)) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    throw err;
+    console.error("POST /api/files/upload error:", err);
+    return NextResponse.json(
+      { error: "Failed to process uploaded file" },
+      { status: 500 }
+    );
   }
 }
