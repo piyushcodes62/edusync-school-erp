@@ -1,0 +1,15 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  command = "npx prisma generate --schema=prisma/schema.postgresql.prisma && npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["prisma/schema.postgresql.prisma"]
+
+[functions."month-end-fees"]
+  schedule = "0 12 28-31 * *"

@@ -1,0 +1,79 @@
+import { z } from "zod";
+
+const envSchema = z.object({
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  SESSION_SECRET: z
+    .string()
+    .min(32, "SESSION_SECRET must be at least 32 characters"),
+  CRON_SECRET: z
+    .string()
+    .min(32, "CRON_SECRET must be at least 32 characters"),
+  SCHOOL_NAME: z.string().min(1).default("EduSync Academy"),
+  SCHOOL_UPI_ID: z.string().min(1).default("edusync@upi"),
+  SCHOOL_PAYEE_NAME: z.string().min(1).default("EduSync Academy"),
+  APP_URL: z.string().url().default("http://localhost:3000"),
+  ENABLE_DEMO_PAYMENTS: z.string().optional().default("false"),
+  UPLOAD_STORAGE_DIR: z.string().min(1).default("./storage/uploads"),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(""),
+  CASHFREE_WEBHOOK_SECRET: z.string().optional().default(""),
+  WHATSAPP_TOKEN: z.string().optional().default(""),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional().default(""),
+  WHATSAPP_TEMPLATE_LANG: z.string().optional().default("en"),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+const BUILD_PLACEHOLDERS: Record<string, string> = {
+  DATABASE_URL: "file:./dev.db",
+  SESSION_SECRET: "build-time-placeholder-session-secret-32-chars-minimum",
+  CRON_SECRET: "build-time-placeholder-cron-secret-32-chars-minimum",
+};
+
+export function getEnv(): Env {
+  const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+
+  const raw: Record<string, string | undefined> = {
+    DATABASE_URL:
+      process.env.DATABASE_URL ||
+      (isBuildPhase ? BUILD_PLACEHOLDERS.DATABASE_URL : undefined),
+    SESSION_SECRET:
+      process.env.SESSION_SECRET ||
+      (isBuildPhase ? BUILD_PLACEHOLDERS.SESSION_SECRET : undefined),
+    CRON_SECRET:
+      process.env.CRON_SECRET ||
+      (isBuildPhase ? BUILD_PLACEHOLDERS.CRON_SECRET : undefined),
+    SCHOOL_NAME: process.env.SCHOOL_NAME || "EduSync Academy",
+    SCHOOL_UPI_ID: process.env.SCHOOL_UPI_ID || "edusync@upi",
+    SCHOOL_PAYEE_NAME: process.env.SCHOOL_PAYEE_NAME || "EduSync Academy",
+    APP_URL: process.env.APP_URL || "http://localhost:3000",
+    ENABLE_DEMO_PAYMENTS: process.env.ENABLE_DEMO_PAYMENTS ?? "false",
+    UPLOAD_STORAGE_DIR: process.env.UPLOAD_STORAGE_DIR || "./storage/uploads",
+    RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET ?? "",
+    CASHFREE_WEBHOOK_SECRET: process.env.CASHFREE_WEBHOOK_SECRET ?? "",
+    WHATSAPP_TOKEN: process.env.WHATSAPP_TOKEN ?? "",
+    WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID ?? "",
+    WHATSAPP_TEMPLATE_LANG: process.env.WHATSAPP_TEMPLATE_LANG || "en",
+  };
+
+  const parsed = envSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((i) => `${i.path.join(".")}: ${i.message}`)
+      .join("; ");
+    throw new Error(`Invalid environment configuration: ${issues}`);
+  }
+  return parsed.data;
+}
+
+export const env: Env = new Proxy({} as Env, {
+  get(_target, prop: string) {
+    return getEnv()[prop as keyof Env];
+  },
+});
+
+export function isDemoPaymentsEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== "production" ||
+    process.env.ENABLE_DEMO_PAYMENTS === "true"
+  );
+}
