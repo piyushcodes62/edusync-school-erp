@@ -172,23 +172,35 @@ export const getAnalyticsDashboard = internalQuery({
 
     const activeStudents = students.filter((s) => s.status === "ACTIVE");
     const todayRecs = todayAttendance.filter((r) => r.date === args.todayDate);
-    const presentToday = todayRecs.filter(
-      (r) => r.status === "PRESENT" || r.status === "LATE"
-    ).length;
+    const presentCount = todayRecs.filter((r) => r.status === "PRESENT").length;
+    const lateCount = todayRecs.filter((r) => r.status === "LATE").length;
+    const absentCount = todayRecs.filter((r) => r.status === "ABSENT").length;
+    const onLeaveCount = todayRecs.filter((r) => r.status === "ON_LEAVE").length;
+    const presentToday = presentCount + lateCount;
     const attendanceRateToday =
       todayRecs.length > 0 ? Math.round((presentToday / todayRecs.length) * 100) : 0;
 
     let totalCollectedInr = 0;
     let totalPendingInr = 0;
+    let currentMonthCollectedInr = 0;
+    let currentMonthPendingInr = 0;
     const monthlyTrendMap = new Map<
       string,
-      { billingMonth: string; collectedInr: number; pendingInr: number }
+      {
+        billingMonth: string;
+        collectedInr: number;
+        pendingInr: number;
+        paidCount: number;
+        unpaidCount: number;
+      }
     >();
     const defaulters: Array<{
       id: string;
       invoiceRef: string;
       billingMonth: string;
       title: string;
+      baseAmountInr: number;
+      lateFeeInr: number;
       totalAmountInr: number;
       status: string;
       dueDate: string;
@@ -199,8 +211,20 @@ export const getAnalyticsDashboard = internalQuery({
         name: string;
         parentName: string;
         parentWhatsapp: string;
+        parentEmail: string;
         className: string;
+        schoolClass: {
+          id: string;
+          displayName: string;
+        };
       };
+      transactions: Array<{
+        id: string;
+        status: string;
+        method: string;
+        utrNumber: string | null;
+        proofFileId: string | null;
+      }>;
     }> = [];
 
     for (const inv of invoices) {
@@ -208,21 +232,43 @@ export const getAnalyticsDashboard = internalQuery({
         billingMonth: inv.billingMonth,
         collectedInr: 0,
         pendingInr: 0,
+        paidCount: 0,
+        unpaidCount: 0,
       };
       if (inv.status === INVOICE_STATUSES.PAID) {
         totalCollectedInr += inv.totalAmountInr;
         entry.collectedInr += inv.totalAmountInr;
+        entry.paidCount += 1;
+        if (inv.billingMonth === args.billingMonth) {
+          currentMonthCollectedInr += inv.totalAmountInr;
+        }
       } else {
         totalPendingInr += inv.totalAmountInr;
         entry.pendingInr += inv.totalAmountInr;
+        entry.unpaidCount += 1;
+        if (inv.billingMonth === args.billingMonth) {
+          currentMonthPendingInr += inv.totalAmountInr;
+        }
         const st = studentMap.get(inv.studentId);
         if (st) {
           const cls = classMap.get(st.classId);
+          const invTxs = utrTxs
+            .filter((t) => t.feeInvoiceId === inv._id)
+            .slice(0, 3)
+            .map((t) => ({
+              id: t._id,
+              status: t.status,
+              method: t.method,
+              utrNumber: t.utrNumber ?? null,
+              proofFileId: t.proofFileId ?? null,
+            }));
           defaulters.push({
             id: inv._id,
             invoiceRef: inv.invoiceRef,
             billingMonth: inv.billingMonth,
             title: inv.title,
+            baseAmountInr: inv.baseAmountInr,
+            lateFeeInr: inv.lateFeeInr,
             totalAmountInr: inv.totalAmountInr,
             status: inv.status,
             dueDate: isoString(inv.dueDate),
@@ -233,8 +279,14 @@ export const getAnalyticsDashboard = internalQuery({
               name: st.name,
               parentName: st.parentName,
               parentWhatsapp: st.parentWhatsapp,
+              parentEmail: st.parentEmail,
               className: cls?.displayName ?? "",
+              schoolClass: {
+                id: cls?._id ?? st.classId,
+                displayName: cls?.displayName ?? "",
+              },
             },
+            transactions: invTxs,
           });
         }
       }
@@ -288,7 +340,65 @@ export const getAnalyticsDashboard = internalQuery({
         };
       });
 
+    const formattedRecentAdmissions = admissions.slice(0, 10).map((a) => {
+      const cls = classMap.get(a.classId);
+      const admTxs = utrTxs
+        .filter((t) => t.admissionId === a._id)
+        .slice(0, 3)
+        .map((t) => ({
+          id: t._id,
+          status: t.status,
+          method: t.method,
+          utrNumber: t.utrNumber ?? null,
+          proofFileId: t.proofFileId ?? null,
+        }));
+      return {
+        id: a._id,
+        applicationNumber: a.applicationNumber,
+        studentName: a.studentName,
+        parentName: a.parentName,
+        parentWhatsapp: a.parentWhatsapp,
+        feeAmountInr: a.feeAmountInr,
+        status: a.status,
+        schoolId: a.schoolId ?? null,
+        createdAt: isoString(a.createdAt),
+        className: cls?.displayName ?? "",
+        schoolClass: {
+          id: cls?._id ?? a.classId,
+          displayName: cls?.displayName ?? "",
+        },
+        transactions: admTxs,
+      };
+    });
+
+    const feesSummaryCollected =
+      currentMonthCollectedInr + currentMonthPendingInr > 0
+        ? currentMonthCollectedInr
+        : totalCollectedInr;
+    const feesSummaryPending =
+      currentMonthCollectedInr + currentMonthPendingInr > 0
+        ? currentMonthPendingInr
+        : totalPendingInr;
+
     return {
+      activeStudentsCount: activeStudents.length,
+      pendingVerificationsCount: pendingUtrVerification.length,
+      todayAttendance: {
+        date: args.todayDate,
+        totalMarked: todayRecs.length,
+        presentCount,
+        lateCount,
+        absentCount,
+        onLeaveCount,
+        attendancePct: attendanceRateToday,
+      },
+      feesSummary: {
+        billingMonth: args.billingMonth,
+        collectedInr: feesSummaryCollected,
+        pendingInr: feesSummaryPending,
+        totalInr: feesSummaryCollected + feesSummaryPending,
+      },
+      monthlySeries: monthlyTrend,
       kpis: {
         activeStudents: activeStudents.length,
         totalClasses: classes.length,
@@ -304,18 +414,7 @@ export const getAnalyticsDashboard = internalQuery({
       monthlyTrend,
       defaulters: defaulters.slice(0, 100),
       pendingUtrVerification,
-      recentAdmissions: admissions.slice(0, 10).map((a) => ({
-        id: a._id,
-        applicationNumber: a.applicationNumber,
-        studentName: a.studentName,
-        parentName: a.parentName,
-        parentWhatsapp: a.parentWhatsapp,
-        feeAmountInr: a.feeAmountInr,
-        status: a.status,
-        schoolId: a.schoolId ?? null,
-        createdAt: isoString(a.createdAt),
-        className: classMap.get(a.classId)?.displayName ?? "",
-      })),
+      recentAdmissions: formattedRecentAdmissions,
       recentNotices: notices.slice(0, 5).map((n) => ({
         id: n._id,
         title: n.title,
