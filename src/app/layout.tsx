@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Roboto_Condensed } from "next/font/google";
+import { ConvexClientProvider } from "@/components/providers/ConvexClientProvider";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import "./globals.css";
@@ -44,7 +45,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={robotoCondensed.className}>
       <body className="min-h-screen flex flex-col bg-white text-slate-900 antialiased">
-        {children}
+        <ConvexClientProvider>{children}</ConvexClientProvider>
       </body>
     </html>
   );

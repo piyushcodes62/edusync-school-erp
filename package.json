@@ -12,7 +12,11 @@
     "db:push:postgres": "prisma db push --schema=prisma/schema.postgresql.prisma",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:dev": "tsx prisma/seed-dev.ts",
-    "db:bootstrap:prod": "tsx prisma/bootstrap.ts"
+    "db:bootstrap:prod": "tsx prisma/bootstrap.ts",
+    "db:backup": "tsx scripts/backup-prisma-db.ts",
+    "db:migrate:convex": "tsx scripts/migrate-prisma-to-convex.ts",
+    "convex:bootstrap:admin": "tsx scripts/bootstrap-convex-admin.ts",
+    "convex:codegen": "convex codegen --typecheck enable"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -21,6 +25,7 @@
     "@prisma/client": "^6.5.0",
     "@vercel/blob": "^3.0.0",
     "bcryptjs": "^2.4.3",
+    "convex": "^1.52.0",
     "jose": "^5.9.6",
     "lucide-react": "^0.475.0",
     "next": "^15.2.4",

@@ -20,7 +20,7 @@ function buildSharedCspTail(): string[] {
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
-    "connect-src 'self'",
+    "connect-src 'self' https://*.convex.cloud wss://*.convex.cloud",
     "object-src 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",

@@ -124,3 +124,24 @@ The repository includes [vercel.json](./vercel.json) configured to generate the 
 npm run db:push:postgres
 INITIAL_ADMIN_EMAIL="principal@yourschool.org" INITIAL_ADMIN_PASSWORD="<strong-unique-password>" npm run db:bootstrap:prod
 ```
+
+
+---
+
+## Convex Backend Migration & Free-Plan Setup
+
+EduSync includes a complete Convex backend (`convex/`) designed to start within **Convex Free Plan** limits (1M function calls/month, 0.5 GB database storage, 1 GB bandwidth/egress, S16 concurrency caps) alongside non-destructive backup and migration tooling:
+
+```bash
+# 1. Authenticate & initialize a development Convex deployment
+npx convex dev --once --configure=new
+
+# 2. Back up existing Prisma data before migrating
+npm run db:backup
+
+# 3. Migrate records idempotently from backup JSON or Prisma DB into Convex
+NEXT_PUBLIC_CONVEX_URL="<your-convex-url>" CONVEX_DEPLOY_KEY="<your-deploy-key>" npm run db:migrate:convex ./storage/backups/<backup-file>.json
+
+# 4. Provision initial production admin (non-destructive; never deletes rows)
+NEXT_PUBLIC_CONVEX_URL="<your-convex-url>" CONVEX_DEPLOY_KEY="<your-deploy-key>" INITIAL_ADMIN_EMAIL="principal@yourschool.org" INITIAL_ADMIN_PASSWORD="<strong-unique-password>" npm run convex:bootstrap:admin
+```

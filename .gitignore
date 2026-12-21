@@ -34,3 +34,5 @@ coverage/
 
 .vercel
 .env*
+
+convex/.env*

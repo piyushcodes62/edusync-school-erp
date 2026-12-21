@@ -1,0 +1,89 @@
+export const ROLES = {
+  ADMIN: "ADMIN",
+  TEACHER: "TEACHER",
+  PARENT_STUDENT: "PARENT_STUDENT",
+} as const;
+
+export const ADMISSION_STATUSES = {
+  PENDING_PAYMENT: "PENDING_PAYMENT",
+  UNDER_REVIEW: "UNDER_REVIEW",
+  CONFIRMED: "CONFIRMED",
+  REJECTED: "REJECTED",
+} as const;
+
+export const PAYMENT_TARGET_TYPES = {
+  ADMISSION: "ADMISSION",
+  FEE_INVOICE: "FEE_INVOICE",
+} as const;
+
+export const PAYMENT_STATUSES = {
+  INITIATED: "INITIATED",
+  UNDER_REVIEW: "UNDER_REVIEW",
+  PAID: "PAID",
+  FAILED: "FAILED",
+  REJECTED: "REJECTED",
+} as const;
+
+export const INVOICE_STATUSES = {
+  PENDING: "PENDING",
+  UNDER_REVIEW: "UNDER_REVIEW",
+  OVERDUE: "OVERDUE",
+  PAID: "PAID",
+} as const;
+
+export const ATTENDANCE_STATUSES = {
+  PRESENT: "PRESENT",
+  ABSENT: "ABSENT",
+  LATE: "LATE",
+  ON_LEAVE: "ON_LEAVE",
+} as const;
+
+export const LEAVE_STATUSES = {
+  PENDING: "PENDING",
+  APPROVED: "APPROVED",
+  REJECTED: "REJECTED",
+} as const;
+
+export const EXAM_MARK_STATUSES = {
+  DRAFT: "DRAFT",
+  PUBLISHED: "PUBLISHED",
+} as const;
+
+export const QUIZ_ATTEMPT_STATUSES = {
+  IN_PROGRESS: "IN_PROGRESS",
+  SUBMITTED: "SUBMITTED",
+} as const;
+
+export const NOTICE_AUDIENCES = {
+  ALL: "ALL",
+  TEACHERS: "TEACHERS",
+  PARENTS: "PARENTS",
+} as const;
+
+export const DEMO_RESERVED_EMAILS: readonly string[] = [
+  "admin@edusync.school",
+  "anita.sharma@edusync.school",
+  "rahul.verma@edusync.school",
+  "parent.aarav@edusync.school",
+  "parent.diya@edusync.school",
+  "parent.kabir@edusync.school",
+];
+
+export const MAX_PAGINATION_LIMIT = 100;
+
+export function clampPageLimit(limit: number | undefined, fallback = 50): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
+  return Math.min(Math.max(1, Math.floor(limit)), MAX_PAGINATION_LIMIT);
+}
+
+export function computeGrade(marksObtained: number, maxMarks: number): string {
+  if (maxMarks <= 0) return "F";
+  const pct = (marksObtained / maxMarks) * 100;
+  if (pct >= 90) return "A+";
+  if (pct >= 80) return "A";
+  if (pct >= 70) return "B+";
+  if (pct >= 60) return "B";
+  if (pct >= 50) return "C";
+  if (pct >= 40) return "D";
+  return "F";
+}
