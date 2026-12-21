@@ -23,6 +23,12 @@ export function getSchoolTodayIsoDate(date = new Date()): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+export function getSchoolDayStartUtc(date = new Date()): Date {
+  const isoDate = getSchoolTodayIsoDate(date);
+  // Asia/Kolkata is fixed UTC+05:30 year-round (no DST)
+  return new Date(`${isoDate}T00:00:00+05:30`);
+}
+
 export function getSchoolBillingMonth(date = new Date()): string {
   const { year, month } = getIstDateParts(date);
   return `${year}-${String(month).padStart(2, "0")}`;

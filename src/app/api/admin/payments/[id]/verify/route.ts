@@ -11,6 +11,7 @@ import {
   ROLES,
 } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
+import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import {
   PaymentError,
   isPaymentError,
@@ -35,6 +36,9 @@ export async function POST(
 
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
+
+  const limit = await adminMutationLimiter.check(`admin-verify:${auth.user.id}`);
+  if (!limit.allowed) return rateLimitResponse(limit);
 
   const rawParams = await context.params;
   const parsedId = idParamSchema.safeParse(rawParams.id);

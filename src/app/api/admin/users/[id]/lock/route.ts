@@ -5,6 +5,7 @@ import { requireAuth } from "@/lib/auth";
 import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
 import { prisma } from "@/lib/prisma";
+import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import { idParamSchema } from "@/lib/validators";
 
 const lockUserSchema = z
@@ -22,6 +23,9 @@ export async function POST(
 
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
+
+  const limit = await adminMutationLimiter.check(`admin-lock:${auth.user.id}`);
+  if (!limit.allowed) return rateLimitResponse(limit);
 
   const rawParams = await context.params;
   const parsedId = idParamSchema.safeParse(rawParams.id);

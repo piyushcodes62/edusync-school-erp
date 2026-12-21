@@ -1,6 +1,8 @@
+import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import QRCode from "qrcode";
+import { assertSafeDevSeedEnvironment } from "../src/lib/seed-safety";
 
 const prisma = new PrismaClient();
 
@@ -23,7 +25,9 @@ function getBillingMonth(date: Date): string {
   return `${y}-${m}`;
 }
 
-async function main() {
+export async function runDevSeed() {
+  assertSafeDevSeedEnvironment(process.env);
+
   // Ensure SQLite WAL mode if applicable
   if ((process.env.DATABASE_URL ?? "").startsWith("file:")) {
     await prisma.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
@@ -793,14 +797,20 @@ async function main() {
     },
   });
 
-  console.log("EduSync database seeded successfully.");
+  console.log("EduSync development database seeded successfully.");
 }
 
-main()
-  .catch((err) => {
-    console.error("Seed error:", err);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+const isDirectSeedRun =
+  typeof process.argv[1] === "string" &&
+  path.basename(process.argv[1]).toLowerCase() === "seed.ts";
+
+if (isDirectSeedRun) {
+  runDevSeed()
+    .catch((err) => {
+      console.error("Seed error:", err instanceof Error ? err.message : err);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}

@@ -4,17 +4,13 @@ import { Footer } from "@/components/ui/Footer";
 import { getPublicSchoolContext } from "@/components/ui/server-context";
 import { isDemoPaymentsEnabled } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { computePublicTermRef } from "@/lib/public-results";
 import { ResultsLookup } from "./ResultsLookup";
 
 export const dynamic = "force-dynamic";
 
-export default async function ResultsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ schoolId?: string; termId?: string }>;
-}) {
-  const [{ schoolId, termId }, ctx, terms] = await Promise.all([
-    searchParams,
+export default async function ResultsPage() {
+  const [ctx, rawTerms] = await Promise.all([
     getPublicSchoolContext(),
     prisma.examTerm.findMany({
       where: { isActive: true },
@@ -27,16 +23,19 @@ export default async function ResultsPage({
     }),
   ]);
 
+  const terms = rawTerms.map((t) => ({
+    termRef: computePublicTermRef(t.id),
+    name: t.name,
+    academicYear: t.academicYear,
+  }));
+
   return (
     <div className="flex min-h-screen flex-col">
       <Navbar schoolName={ctx.schoolName} user={ctx.user} />
       <main className="flex-1">
         <ResultsLookup
           schoolName={ctx.schoolName}
-          initialRequireDob={true}
           initialTerms={terms}
-          initialSchoolId={typeof schoolId === "string" ? schoolId : ""}
-          initialTermId={typeof termId === "string" ? termId : ""}
           showSampleHint={isDemoPaymentsEnabled()}
         />
       </main>

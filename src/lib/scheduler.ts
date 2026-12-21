@@ -8,6 +8,7 @@ import {
 import {
   computeSchoolDueDateForMonth,
   getSchoolBillingMonth,
+  getSchoolDayStartUtc,
   isSchoolLastDayOfMonth,
 } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
@@ -206,11 +207,36 @@ export async function runMonthEndFeeDispatch(
 
   let dispatched = 0;
   let skipped = 0;
+  const istDayStart = getSchoolDayStartUtc(now);
 
   for (const invoice of unpaidInvoices) {
     if (invoice.student.status !== STUDENT_STATUSES.ACTIVE) {
       skipped += 1;
       continue;
+    }
+
+    if (!input.force) {
+      // Idempotent same-day cron claim prevents duplicate notices on retries/concurrent runs
+      const claimed = await prisma.feeInvoice.updateMany({
+        where: {
+          id: invoice.id,
+          status: { in: [INVOICE_STATUSES.PENDING, INVOICE_STATUSES.OVERDUE] },
+          OR: [
+            { lastReminderAt: null },
+            { lastReminderAt: { lt: istDayStart } },
+          ],
+        },
+        data: { lastReminderAt: now },
+      });
+      if (claimed.count === 0) {
+        skipped += 1;
+        continue;
+      }
+    } else {
+      await prisma.feeInvoice.update({
+        where: { id: invoice.id },
+        data: { lastReminderAt: now },
+      });
     }
 
     const upi = await buildUpiPaymentData({
@@ -233,11 +259,6 @@ export async function runMonthEndFeeDispatch(
       upiDeepLink: upi.upiUri,
       schoolName,
       feeInvoiceId: invoice.id,
-    });
-
-    await prisma.feeInvoice.update({
-      where: { id: invoice.id },
-      data: { lastReminderAt: new Date() },
     });
 
     dispatched += 1;

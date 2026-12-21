@@ -301,6 +301,9 @@ export async function verifyAdmissionAccessCookie(
 }
 
 function shouldUseSecureCookies(): boolean {
+  if (process.env.VERCEL_ENV === "production") {
+    return true;
+  }
   if (process.env.NODE_ENV !== "production") {
     return false;
   }

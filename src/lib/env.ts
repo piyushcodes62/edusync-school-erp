@@ -79,8 +79,21 @@ export const env: Env = new Proxy({} as Env, {
   },
 });
 
+export function isProductionDeployment(): boolean {
+  if (process.env.VERCEL_ENV === "production") {
+    return true;
+  }
+  return (
+    process.env.NODE_ENV === "production" &&
+    process.env.ENABLE_DEMO_PAYMENTS !== "true"
+  );
+}
+
 export function isDemoPaymentsEnabled(): boolean {
   if (process.env.VERCEL_ENV === "production") {
+    return false;
+  }
+  if (isProductionDeployment()) {
     return false;
   }
   return (

@@ -7,10 +7,20 @@ import {
 } from "@/lib/auth";
 import { AUDIT_ACTIONS } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
+import {
+  getClientIp,
+  publicReadLimiter,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
+
+  const limit = await publicReadLimiter.check(`logout:${getClientIp(req)}`);
+  if (!limit.allowed) {
+    return rateLimitResponse(limit);
+  }
 
   const sessionPayload = await getSessionPayloadFromRequest(req);
   if (sessionPayload) {

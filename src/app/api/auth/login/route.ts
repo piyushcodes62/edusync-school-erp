@@ -12,7 +12,9 @@ import {
   MAX_FAILED_LOGIN_ATTEMPTS,
 } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
+import { isProductionDeployment } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { isDemoSeedEmail } from "@/lib/seed-safety";
 import {
   getClientIp,
   loginLimiter,
@@ -80,6 +82,20 @@ export async function POST(req: Request) {
       action: AUDIT_ACTIONS.AUTH_FAILURE,
       targetEntity: "User",
       details: { identifier, reason: "USER_NOT_FOUND" },
+      req,
+    });
+    return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
+  }
+
+  if (isProductionDeployment() && isDemoSeedEmail(user.email)) {
+    await verifyPassword(password, DUMMY_BCRYPT_HASH);
+    await recordAuditLog({
+      actorUserId: user.id,
+      actorRole: user.role,
+      action: AUDIT_ACTIONS.AUTH_FAILURE,
+      targetEntity: "User",
+      targetId: user.id,
+      details: { reason: "DEMO_ACCOUNT_BLOCKED_IN_PRODUCTION" },
       req,
     });
     return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });

@@ -6,6 +6,7 @@ import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 
 const updateSettingsSchema = z
   .object({
@@ -56,6 +57,9 @@ export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
 
+  const limit = await adminMutationLimiter.check(`admin-settings:${auth.user.id}`);
+  if (!limit.allowed) return rateLimitResponse(limit);
+
   const settings = await getOrCreateSettings();
   return NextResponse.json({ settings });
 }
@@ -66,6 +70,9 @@ export async function PATCH(req: Request) {
 
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
+
+  const limit = await adminMutationLimiter.check(`admin-settings:${auth.user.id}`);
+  if (!limit.allowed) return rateLimitResponse(limit);
 
   let body: unknown;
   try {

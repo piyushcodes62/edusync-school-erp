@@ -111,8 +111,26 @@ export async function POST(req: Request) {
     const auth = await requireAuth(req, [ROLES.TEACHER, ROLES.ADMIN]);
     if (!auth.ok) return auth.response;
     uploadedByUserId = auth.user.id;
+    if (file.type.trim().toLowerCase() !== "application/pdf") {
+      return NextResponse.json(
+        { error: "Study module files must be PDF documents" },
+        { status: 400 }
+      );
+    }
+  } else if (purpose === UPLOAD_PURPOSES.ADMISSION_PHOTO) {
+    const photoMime = file.type.trim().toLowerCase();
+    if (
+      photoMime !== "image/jpeg" &&
+      photoMime !== "image/png" &&
+      photoMime !== "image/webp"
+    ) {
+      return NextResponse.json(
+        { error: "Student photograph must be a JPEG, PNG, or WebP image" },
+        { status: 400 }
+      );
+    }
   }
-  // ADMISSION_DOC and ADMISSION_PHOTO are allowed publicly during admission
+  // ADMISSION_DOC allows PDF and verified images publicly during admission
 
   try {
     const record = await saveValidatedUpload({

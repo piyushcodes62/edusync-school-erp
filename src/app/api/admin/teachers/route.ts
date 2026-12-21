@@ -5,6 +5,7 @@ import { generateTempPassword, hashPassword, requireAuth } from "@/lib/auth";
 import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
 import { prisma, withSqliteRetry } from "@/lib/prisma";
+import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import {
   e164PhoneSchema,
   emailSchema,
@@ -57,6 +58,9 @@ export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
 
+  const limit = await adminMutationLimiter.check(`admin-teacher:${auth.user.id}`);
+  if (!limit.allowed) return rateLimitResponse(limit);
+
   const teachers = await prisma.user.findMany({
     where: { role: ROLES.TEACHER },
     orderBy: { createdAt: "desc" },
@@ -72,6 +76,9 @@ export async function POST(req: Request) {
 
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
+
+  const limit = await adminMutationLimiter.check(`admin-teacher:${auth.user.id}`);
+  if (!limit.allowed) return rateLimitResponse(limit);
 
   let body: unknown;
   try {

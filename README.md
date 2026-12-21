@@ -60,21 +60,15 @@ cp .env.example .env
 ```
 Update `SESSION_SECRET` and `CRON_SECRET` in `.env` with 32+ character random strings. Local development defaults to SQLite (`DATABASE_URL="file:./dev.db"`).
 
-### 2. Push Schema & Seed Demo Data
+### 2. Push Schema & Seed Local Development Demo Data
 ```bash
 npx prisma db push
-npx prisma db seed
+npm run db:seed:dev
 npm run dev
 ```
 Open http://localhost:3000.
 
-### Demo Credentials (Seeded)
-| Role | Email | Password | Portal |
-| --- | --- | --- | --- |
-| Admin | `admin@edusync.school` | `Admin@123456` | `/admin` |
-| Teacher | `anita.sharma@edusync.school` | `Teacher@1234` | `/teacher` |
-| Parent / Student | `parent.aarav@edusync.school` | `Parent@1234` | `/portal` |
-| Public Results | School ID: `SCH-2026-0001` | — | `/results` |
+> **Production Safety**: `prisma/seed.ts` refuses to run unless `EDUSYNC_DEV_SEED=true` is explicitly set in a non-production environment (`NODE_ENV !== "production"` and `VERCEL_ENV` unset). Never run destructive demo seeds against staging or production databases. In local development (`ENABLE_DEMO_PAYMENTS="true"`), sample quick-fill demo accounts are displayed directly on `/login` and disabled automatically in production.
 
 ---
 
@@ -84,7 +78,10 @@ Open http://localhost:3000.
 # TypeScript check
 npx tsc --noEmit
 
-# Vitest security & API integration suite (22 tests)
+# ESLint
+npm run lint
+
+# Vitest security & API integration suite
 npm test
 
 # Production build
@@ -105,18 +102,25 @@ npm run test:e2e
 | `CRON_SECRET` | 32+ char Bearer secret protecting `/api/cron/month-end-fees` |
 | `SCHOOL_NAME`, `SCHOOL_UPI_ID`, `SCHOOL_PAYEE_NAME` | School branding and NPCI UPI QR payee metadata |
 | `APP_URL` | Base canonical URL used for CSRF origin validation and portal links |
-| `ENABLE_DEMO_PAYMENTS` | Set `"true"` only for sandbox/demo testing; keep `"false"` in live production |
-| `UPLOAD_STORAGE_DIR` | Local private upload path outside `public/` (defaults to `/tmp/edusync-uploads` on Vercel) |
+| `ENABLE_DEMO_PAYMENTS` | Set `"true"` only for local dev/demo testing; strictly disabled in live production |
+| `EDUSYNC_DEV_SEED` | Explicit local opt-in (`"true"`) required before `prisma/seed.ts` will reset local demo data |
+| `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD` | One-time credentials read by `npm run db:bootstrap:prod` if zero admin users exist |
+| `UPLOAD_STORAGE_DIR` | Local private upload path outside `public/` |
+| `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID` | Private Vercel Blob store credentials (required in production for file uploads) |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis REST credentials for distributed fail-closed rate limiting & revocation (required in production) |
 | `RAZORPAY_WEBHOOK_SECRET`, `CASHFREE_WEBHOOK_SECRET` | Optional HMAC-SHA256 gateway webhook verification secrets |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_LANG` | Optional Meta WhatsApp Cloud API credentials (uses Outbox Simulator when blank) |
 
 ---
 
-## Vercel Deployment
+## Vercel Deployment (Safe Non-Destructive Setup)
 
-The repository includes [vercel.json](./vercel.json) configured to generate the PostgreSQL Prisma Client (`prisma/schema.postgresql.prisma`) before `npm run build` and trigger `/api/cron/month-end-fees` via Vercel Cron. Push PostgreSQL schema and seed data once against your target PostgreSQL `DATABASE_URL`:
+The repository includes [vercel.json](./vercel.json) configured to generate the PostgreSQL Prisma Client (`prisma/schema.postgresql.prisma`) before `npm run build` and trigger `/api/cron/month-end-fees` via Vercel Cron.
+
+1. Configure production environment variables in the Vercel Dashboard (`DATABASE_URL`, `SESSION_SECRET`, `CRON_SECRET`, `APP_URL`, `ENABLE_DEMO_PAYMENTS=false`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BLOB_READ_WRITE_TOKEN`).
+2. Push the PostgreSQL schema and initialize **only** school settings + an initial uniquely credentialed administrator (non-destructive; never wipes records or seeds demo accounts):
 
 ```bash
 npm run db:push:postgres
-npm run db:seed
+INITIAL_ADMIN_EMAIL="principal@yourschool.org" INITIAL_ADMIN_PASSWORD="<strong-unique-password>" npm run db:bootstrap:prod
 ```

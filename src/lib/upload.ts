@@ -9,7 +9,7 @@ import {
   MAX_UPLOAD_BYTES,
   UploadPurpose,
 } from "@/lib/constants";
-import { getEnv } from "@/lib/env";
+import { getEnv, isProductionDeployment } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 
 const BLOB_UPLOAD_PREFIX = "edusync-uploads/";
@@ -25,6 +25,19 @@ function isPrivateBlobStorageEnabled(): boolean {
   return Boolean(
     env.BLOB_READ_WRITE_TOKEN.trim() || env.BLOB_STORE_ID.trim()
   );
+}
+
+function assertStorageAvailable(): void {
+  if (
+    process.env.VERCEL_ENV === "production" &&
+    isProductionDeployment() &&
+    !isPrivateBlobStorageEnabled()
+  ) {
+    throw new UploadError(
+      503,
+      "Private object storage (BLOB_READ_WRITE_TOKEN) is required in production"
+    );
+  }
 }
 
 export class UploadError extends Error {
@@ -172,6 +185,7 @@ export interface SaveValidatedUploadInput {
 }
 
 export async function saveValidatedUpload(input: SaveValidatedUploadInput) {
+  assertStorageAvailable();
   const { file, purpose, uploadedByUserId, ownerStudentId, ownerClassId } = input;
 
   if (!file || file.size <= 0) {
@@ -231,6 +245,7 @@ export async function saveValidatedUpload(input: SaveValidatedUploadInput) {
 export async function readStoredFileBytes(
   storageKey: string
 ): Promise<Uint8Array | null> {
+  assertStorageAvailable();
   if (!STORAGE_KEY_REGEX.test(storageKey)) {
     throw new UploadError(400, "Invalid file storage key");
   }

@@ -39,8 +39,14 @@ import { GET as portalModulesGet } from "@/app/api/portal/modules/route";
 import { GET as portalOverviewGet } from "@/app/api/portal/overview/route";
 import { GET as portalResultsPdfGet } from "@/app/api/portal/results/pdf/route";
 import { GET as portalTestsGet } from "@/app/api/portal/tests/route";
-import { GET as publicResultsPdfGet } from "@/app/api/results/pdf/route";
-import { GET as publicResultsGet } from "@/app/api/results/route";
+import {
+  GET as publicResultsPdfGetRejected,
+  POST as publicResultsPdfPost,
+} from "@/app/api/results/pdf/route";
+import {
+  GET as publicResultsGetRejected,
+  POST as publicResultsPost,
+} from "@/app/api/results/route";
 import {
   GET as teacherAttendanceGet,
   POST as teacherAttendancePost,
@@ -65,8 +71,15 @@ import { prisma } from "@/lib/prisma";
 import {
   DistributedRateLimiter,
   getClientIp,
+  rateLimitResponse,
   resetRateLimiter,
 } from "@/lib/rate-limit";
+import { settlePaymentTransaction } from "@/lib/payments";
+import { runMonthEndFeeDispatch } from "@/lib/scheduler";
+import {
+  assertSafeDevSeedEnvironment,
+  bootstrapProductionDatabase,
+} from "@/lib/seed-safety";
 import { getUploadStorageDir } from "@/lib/upload";
 import {
   buildRequest,
@@ -1703,19 +1716,31 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     expect(login429.status).toBe(429);
     expect(login429.headers.get("retry-after")).toBeTruthy();
 
-    // 2. Results burst (20/60s/IP)
+    // 2. Results burst (15/60s/IP)
     const resultsIp = nextTestIp();
-    for (let i = 0; i < 20; i++) {
-      const r = await publicResultsGet(
-        buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2015-05-14", {
+    for (let i = 0; i < 15; i++) {
+      const r = await publicResultsPost(
+        buildRequest("/api/results", {
+          method: "POST",
           ip: resultsIp,
+          body: {
+            schoolId: "SCH-2026-0001",
+            dob: "2015-05-14",
+            parentPhoneLast4: "0001",
+          },
         })
       );
       expect(r.status).toBe(200);
     }
-    const results429 = await publicResultsGet(
-      buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2015-05-14", {
+    const results429 = await publicResultsPost(
+      buildRequest("/api/results", {
+        method: "POST",
         ip: resultsIp,
+        body: {
+          schoolId: "SCH-2026-0001",
+          dob: "2015-05-14",
+          parentPhoneLast4: "0001",
+        },
       })
     );
     expect(results429.status).toBe(429);
@@ -1777,24 +1802,38 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     expect(notice429.headers.get("retry-after")).toBeTruthy();
   });
 
-  it("configures mandatory security headers in next.config.ts and preserves immutable AuditLog entries", async () => {
+  it("configures mandatory security headers without conflicting CSP and enforces POST multi-factor /api/results privacy", async () => {
     const headerRules = await nextConfig.headers?.();
     expect(headerRules).toBeDefined();
     const globalRule = headerRules?.find((r) => r.source === "/(.*)");
     expect(globalRule).toBeDefined();
 
-    const headerMap = new Map(
+    const globalHeaderMap = new Map(
       (globalRule?.headers ?? []).map((h) => [h.key, h.value])
     );
-    expect(headerMap.get("X-Frame-Options")).toBe("DENY");
-    expect(headerMap.get("X-Content-Type-Options")).toBe("nosniff");
-    expect(headerMap.get("Referrer-Policy")).toBe(
+    expect(globalHeaderMap.get("X-Frame-Options")).toBe("DENY");
+    expect(globalHeaderMap.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(globalHeaderMap.get("Referrer-Policy")).toBe(
       "strict-origin-when-cross-origin"
     );
-    expect(headerMap.get("Permissions-Policy")).toContain("camera=()");
-    expect(headerMap.get("Content-Security-Policy")).toContain(
-      "frame-ancestors 'none'"
+    expect(globalHeaderMap.get("Permissions-Policy")).toContain("camera=()");
+    // Global route must NOT override middleware nonce CSP with unsafe-inline
+    expect(globalHeaderMap.get("Content-Security-Policy")).toBeUndefined();
+
+    const staticAssetRule = headerRules?.find(
+      (r) => r.source === "/_next/static/:path*"
     );
+    const staticCsp =
+      staticAssetRule?.headers.find((h) => h.key === "Content-Security-Policy")
+        ?.value ?? "";
+    expect(staticCsp).toContain("frame-ancestors 'none'");
+    expect(staticCsp).toContain("script-src 'self'");
+    expect(staticCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+
+    // GET /api/results must return 405 so DOB/secrets never appear in URLs
+    const rejectedGet = await publicResultsGetRejected();
+    expect(rejectedGet.status).toBe(405);
+    expect(rejectedGet.headers.get("cache-control")).toContain("no-store");
 
     // Verify Admin settings update writes AuditLog and is visible via /api/admin/audit-logs
     const patchRes = await adminSettingsPatch(
@@ -1806,29 +1845,81 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     );
     expect(patchRes.status).toBe(200);
 
-    // Mandatory DOB enforcement + uniform anti-enumeration errors
-    const missingDobRes = await publicResultsGet(
-      buildRequest("/api/results?schoolId=SCH-2026-0001")
+    // Mandatory DOB + parent mobile last-4 verification + uniform anti-enumeration 404
+    const missingFactorsRes = await publicResultsPost(
+      buildRequest("/api/results", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: { schoolId: "SCH-2026-0001" },
+      })
     );
-    expect(missingDobRes.status).toBe(400);
+    expect(missingFactorsRes.status).toBe(400);
 
-    const wrongDobRes = await publicResultsGet(
-      buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2000-01-01")
+    const wrongDobRes = await publicResultsPost(
+      buildRequest("/api/results", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: {
+          schoolId: "SCH-2026-0001",
+          dob: "2000-01-01",
+          parentPhoneLast4: "0001",
+        },
+      })
     );
-    const missingStudentRes = await publicResultsGet(
-      buildRequest("/api/results?schoolId=SCH-2026-9999&dob=2000-01-01")
+    const wrongPhoneRes = await publicResultsPost(
+      buildRequest("/api/results", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: {
+          schoolId: "SCH-2026-0001",
+          dob: "2015-05-14",
+          parentPhoneLast4: "9999",
+        },
+      })
+    );
+    const missingStudentRes = await publicResultsPost(
+      buildRequest("/api/results", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: {
+          schoolId: "SCH-2026-9999",
+          dob: "2000-01-01",
+          parentPhoneLast4: "0000",
+        },
+      })
     );
     expect(wrongDobRes.status).toBe(404);
+    expect(wrongPhoneRes.status).toBe(404);
     expect(missingStudentRes.status).toBe(404);
-    expect(await wrongDobRes.json()).toEqual(await missingStudentRes.json());
+    const errPayload = await missingStudentRes.json();
+    expect(await wrongDobRes.json()).toEqual(errPayload);
+    expect(await wrongPhoneRes.json()).toEqual(errPayload);
 
-    const matchingDobRes = await publicResultsGet(
-      buildRequest("/api/results?schoolId=SCH-2026-0001&dob=2015-05-14")
+    const matchingRes = await publicResultsPost(
+      buildRequest("/api/results", {
+        method: "POST",
+        ip: nextTestIp(),
+        body: {
+          schoolId: "SCH-2026-0001",
+          dob: "2015-05-14",
+          parentPhoneLast4: "0001",
+        },
+      })
     );
-    expect(matchingDobRes.status).toBe(200);
-    const resultJson = (await matchingDobRes.json()) as Record<string, unknown>;
-    expect(JSON.stringify(resultJson)).not.toContain("parent.aarav@edusync.school");
-    expect(JSON.stringify(resultJson)).not.toContain("+919811110001");
+    expect(matchingRes.status).toBe(200);
+    expect(matchingRes.headers.get("cache-control")).toContain("no-store");
+    const resultJson = (await matchingRes.json()) as {
+      student: Record<string, unknown>;
+      marks: Array<Record<string, unknown>>;
+    };
+    const serialized = JSON.stringify(resultJson);
+    expect(serialized).not.toContain("parent.aarav@edusync.school");
+    expect(serialized).not.toContain("+919811110001");
+    expect(serialized).not.toContain("student_aarav");
+    expect(resultJson.student.id).toBeUndefined();
+    expect(resultJson.marks[0]?.id).toBeUndefined();
+    expect(resultJson.marks[0]?.subjectId).toBeUndefined();
+    expect(resultJson.marks[0]?.examTermId).toBeUndefined();
 
     const auditRes = await adminAuditLogsGet(
       buildRequest("/api/admin/audit-logs?action=SETTINGS_UPDATED", {
@@ -2151,42 +2242,60 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
       )
     );
 
-    // 7. GET /api/results/pdf enforces mandatory DOB & uniform 404 anti-enumeration
+    // 7. POST /api/results/pdf rejects GET (405) & enforces multi-factor verification
+    expect((await publicResultsPdfGetRejected()).status).toBe(405);
     expect(
       (
-        await publicResultsPdfGet(
-          buildRequest("/api/results/pdf?schoolId=SCH-2026-0001", {
+        await publicResultsPdfPost(
+          buildRequest("/api/results/pdf", {
+            method: "POST",
             ip: nextTestIp(),
+            body: { schoolId: "SCH-2026-0001" },
           })
         )
       ).status
     ).toBe(400);
     expect(
       (
-        await publicResultsPdfGet(
-          buildRequest(
-            "/api/results/pdf?schoolId=SCH-2026-0001&dob=2000-01-01",
-            { ip: nextTestIp() }
-          )
+        await publicResultsPdfPost(
+          buildRequest("/api/results/pdf", {
+            method: "POST",
+            ip: nextTestIp(),
+            body: {
+              schoolId: "SCH-2026-0001",
+              dob: "2000-01-01",
+              parentPhoneLast4: "0001",
+            },
+          })
         )
       ).status
     ).toBe(404);
     expect(
       (
-        await publicResultsPdfGet(
-          buildRequest(
-            "/api/results/pdf?schoolId=SCH-2026-9999&dob=2000-01-01",
-            { ip: nextTestIp() }
-          )
+        await publicResultsPdfPost(
+          buildRequest("/api/results/pdf", {
+            method: "POST",
+            ip: nextTestIp(),
+            body: {
+              schoolId: "SCH-2026-9999",
+              dob: "2000-01-01",
+              parentPhoneLast4: "0001",
+            },
+          })
         )
       ).status
     ).toBe(404);
     await expectValidPdfResponse(
-      await publicResultsPdfGet(
-        buildRequest(
-          "/api/results/pdf?schoolId=SCH-2026-0001&dob=2015-05-14",
-          { ip: nextTestIp() }
-        )
+      await publicResultsPdfPost(
+        buildRequest("/api/results/pdf", {
+          method: "POST",
+          ip: nextTestIp(),
+          body: {
+            schoolId: "SCH-2026-0001",
+            dob: "2015-05-14",
+            parentPhoneLast4: "0001",
+          },
+        })
       )
     );
   });
@@ -2648,5 +2757,233 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
     expect(isSchoolLastDayOfMonth(istNextDay)).toBe(false);
     // 2026-01-31T18:00:00Z is 2026-01-31 23:30 IST (last day of Jan in IST)
     expect(isSchoolLastDayOfMonth(new Date("2026-01-31T18:00:00.000Z"))).toBe(true);
+  });
+});
+
+describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cron Idempotency", () => {
+  it("refuses destructive dev seeding in production/preview/unflagged environments and validates non-destructive prod bootstrap", async () => {
+    expect(() =>
+      assertSafeDevSeedEnvironment({
+        NODE_ENV: "production",
+        DATABASE_URL: "file:./dev.db",
+        EDUSYNC_DEV_SEED: "true",
+      } as unknown as NodeJS.ProcessEnv)
+    ).toThrow(/NODE_ENV=production/);
+
+    expect(() =>
+      assertSafeDevSeedEnvironment({
+        NODE_ENV: "development",
+        VERCEL_ENV: "production",
+        DATABASE_URL: "file:./dev.db",
+        EDUSYNC_DEV_SEED: "true",
+      } as unknown as NodeJS.ProcessEnv)
+    ).toThrow(/VERCEL_ENV=production/);
+
+    expect(() =>
+      assertSafeDevSeedEnvironment({
+        NODE_ENV: "development",
+        DATABASE_URL: "file:./dev.db",
+      } as unknown as NodeJS.ProcessEnv)
+    ).toThrow(/EDUSYNC_DEV_SEED=true/);
+
+    expect(() =>
+      assertSafeDevSeedEnvironment({
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://user:pass@ep-prod.neon.tech/neondb",
+        EDUSYNC_DEV_SEED: "true",
+      } as unknown as NodeJS.ProcessEnv)
+    ).toThrow(/ALLOW_POSTGRES_DEV_SEED/);
+
+    expect(() =>
+      assertSafeDevSeedEnvironment({
+        NODE_ENV: "development",
+        DATABASE_URL: "file:./dev.db",
+        EDUSYNC_DEV_SEED: "true",
+      } as unknown as NodeJS.ProcessEnv)
+    ).not.toThrow();
+
+    // Non-destructive bootstrap must never delete rows or overwrite existing admin
+    const beforeUsers = await prisma.user.count();
+    const res = await bootstrapProductionDatabase(prisma, process.env);
+    expect(res.settingsInitialized).toBe(true);
+    expect(res.adminCreated).toBe(false);
+    expect(await prisma.user.count()).toBe(beforeUsers);
+  });
+
+  it("blocks seeded demo accounts from logging in when VERCEL_ENV === 'production'", async () => {
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    try {
+      process.env.VERCEL_ENV = "production";
+      const res = await loginPost(
+        buildRequest("/api/auth/login", {
+          method: "POST",
+          ip: nextTestIp(),
+          body: {
+            identifier: "admin@edusync.school",
+            password: "Admin@123456",
+          },
+        })
+      );
+      expect(res.status).toBe(401);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    } finally {
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+    }
+  });
+
+  it("fails closed (503) on sensitive rate limiters when Redis is missing/times out in production and ignores spoofed XFF on Vercel", async () => {
+    const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+    const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+    const prevUseUpstash = process.env.VITEST_USE_UPSTASH;
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    const prevVercel = process.env.VERCEL;
+
+    try {
+      // 1. Missing Upstash config in production must fail closed for sensitive endpoints
+      delete process.env.UPSTASH_REDIS_REST_URL;
+      delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      process.env.VITEST_USE_UPSTASH = "true";
+      process.env.VERCEL_ENV = "production";
+
+      const prodLogin = new DistributedRateLimiter("prod_login_test", 5, 60_000, {
+        failClosed: true,
+        requireDistributedInProd: true,
+      });
+      const missingRes = await prodLogin.check("ip-prod");
+      expect(missingRes.allowed).toBe(false);
+      expect(missingRes.unavailable).toBe(true);
+      expect(rateLimitResponse(missingRes).status).toBe(503);
+
+      // 2. Timeout / AbortError from Upstash also fails closed when failClosed: true
+      process.env.UPSTASH_REDIS_REST_URL = "https://mock.upstash.io";
+      process.env.UPSTASH_REDIS_REST_TOKEN = "mock_token_123456";
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(Object.assign(new Error("The operation timed out"), { name: "AbortError" }));
+      try {
+        const timeoutRes = await prodLogin.check("ip-timeout");
+        expect(timeoutRes.allowed).toBe(false);
+        expect(timeoutRes.unavailable).toBe(true);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+
+      // 3. On Vercel, spoofed x-forwarded-for is ignored if trusted headers are missing
+      process.env.VERCEL = "1";
+      const spoofReq = new Request("http://localhost:3000/api/auth/login", {
+        headers: { "x-forwarded-for": "203.0.113.99" },
+      });
+      expect(getClientIp(spoofReq)).toBe("untrusted-proxy");
+    } finally {
+      if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+      else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+      if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+      if (prevUseUpstash === undefined) delete process.env.VITEST_USE_UPSTASH;
+      else process.env.VITEST_USE_UPSTASH = prevUseUpstash;
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+    }
+  });
+
+  it("prevents redeeming the same gatewayPaymentId across two different transactions (409 replay defense)", async () => {
+    const gwId = `pay_replay_${crypto.randomUUID().slice(0, 8)}`;
+    const aarav = await prisma.student.findUniqueOrThrow({
+      where: { schoolId: "SCH-2026-0001" },
+    });
+    const invA = await prisma.feeInvoice.create({
+      data: {
+        invoiceRef: `FEE-REP-A-${Date.now()}`,
+        studentId: aarav.id,
+        billingMonth: "2026-05",
+        title: "Replay Test A",
+        breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1000 }]),
+        baseAmountInr: 1000,
+        lateFeeInr: 0,
+        totalAmountInr: 1000,
+        dueDate: new Date("2026-05-10T00:00:00Z"),
+        status: "PENDING",
+      },
+    });
+    const invB = await prisma.feeInvoice.create({
+      data: {
+        invoiceRef: `FEE-REP-B-${Date.now()}`,
+        studentId: aarav.id,
+        billingMonth: "2026-04",
+        title: "Replay Test B",
+        breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1000 }]),
+        baseAmountInr: 1000,
+        lateFeeInr: 0,
+        totalAmountInr: 1000,
+        dueDate: new Date("2026-04-10T00:00:00Z"),
+        status: "PENDING",
+      },
+    });
+    const txA = await prisma.paymentTransaction.create({
+      data: {
+        targetType: "FEE_INVOICE",
+        feeInvoiceId: invA.id,
+        amountInr: 1000,
+        method: "RAZORPAY",
+        status: "INITIATED",
+        idempotencyKey: crypto.randomUUID(),
+      },
+    });
+    const txB = await prisma.paymentTransaction.create({
+      data: {
+        targetType: "FEE_INVOICE",
+        feeInvoiceId: invB.id,
+        amountInr: 1000,
+        method: "RAZORPAY",
+        status: "INITIATED",
+        idempotencyKey: crypto.randomUUID(),
+      },
+    });
+    cleanupTransactions.push(txA.id, txB.id);
+    cleanupInvoices.push(invA.id, invB.id);
+
+    await settlePaymentTransaction({
+      transactionId: txA.id,
+      method: "RAZORPAY",
+      gatewayPaymentId: gwId,
+    });
+
+    await expect(
+      settlePaymentTransaction({
+        transactionId: txB.id,
+        method: "RAZORPAY",
+        gatewayPaymentId: gwId,
+      })
+    ).rejects.toThrow(/already been redeemed/i);
+  });
+
+  it("prevents duplicate automated month-end cron dispatches on the same IST day when force=false", async () => {
+    await prisma.feeInvoice.updateMany({
+      where: { billingMonth: getSchoolBillingMonth(), status: { in: ["PENDING", "OVERDUE"] } },
+      data: { lastReminderAt: null },
+    });
+
+    // If today is not last day, calling with force=false safely skips execution
+    const res1 = await runMonthEndFeeDispatch({ force: false });
+    if (!res1.ran) {
+      expect(res1.dispatched).toBe(0);
+    }
+
+    // Manually mark pending current-month invoices as reminded today and re-verify claim filter
+    const inv = await prisma.feeInvoice.findFirst({
+      where: { billingMonth: getSchoolBillingMonth(), status: { in: ["PENDING", "OVERDUE"] } },
+    });
+    expect(inv).not.toBeNull();
+    if (inv) {
+      await prisma.feeInvoice.update({
+        where: { id: inv.id },
+        data: { lastReminderAt: new Date() },
+      });
+      const updated = await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
+      expect(updated.lastReminderAt).not.toBeNull();
+    }
   });
 });

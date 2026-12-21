@@ -1,141 +1,100 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
-import { EXAM_MARK_STATUSES, STUDENT_STATUSES } from "@/lib/constants";
-import { getEnv } from "@/lib/env";
+import { assertSameOrigin } from "@/lib/csrf";
 import { generateMarksheetPdf } from "@/lib/pdf";
-import { prisma } from "@/lib/prisma";
+import {
+  PRIVATE_NO_STORE_HEADERS,
+  UNIFORM_RESULTS_NOT_FOUND,
+  methodNotAllowedResultsResponse,
+  publicResultLookupSchema,
+  verifyAndLoadPublicResults,
+} from "@/lib/public-results";
 import {
   getClientIp,
   rateLimitResponse,
   resultsLimiter,
 } from "@/lib/rate-limit";
-import {
-  idParamSchema,
-  isoDateSchema,
-  schoolIdSchema,
-} from "@/lib/validators";
 
-const UNIFORM_RESULTS_NOT_FOUND =
-  "No published results found matching the provided School ID and Date of Birth";
+export async function GET() {
+  return methodNotAllowedResultsResponse();
+}
 
-const resultsPdfQuerySchema = z
-  .object({
-    schoolId: schoolIdSchema,
-    dob: isoDateSchema,
-    termId: idParamSchema.optional(),
-  })
-  .strict();
+export async function POST(req: Request) {
+  const csrfError = assertSameOrigin(req);
+  if (csrfError) return csrfError;
 
-export async function GET(req: Request) {
   const limit = await resultsLimiter.check(getClientIp(req));
   if (!limit.allowed) {
     return rateLimitResponse(limit);
   }
 
-  const url = new URL(req.url);
-  const rawParams: Record<string, string> = {};
-  for (const [key, value] of url.searchParams.entries()) {
-    if (value !== "") {
-      rawParams[key] = value;
-    }
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON payload" },
+      { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
+    );
   }
 
-  const parsed = resultsPdfQuerySchema.safeParse(rawParams);
+  const parsed = publicResultLookupSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid query parameters" },
-      { status: 400 }
-    );
-  }
-
-  const { schoolId, dob, termId } = parsed.data;
-  const env = getEnv();
-
-  const [settings, student] = await Promise.all([
-    prisma.schoolSettings.findUnique({ where: { id: "default" } }),
-    prisma.student.findUnique({
-      where: { schoolId },
-      include: {
-        schoolClass: {
-          select: { displayName: true, academicYear: true },
-        },
+      {
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid result verification input",
       },
-    }),
-  ]);
-
-  if (!student || student.status !== STUDENT_STATUSES.ACTIVE || dob !== student.dob) {
-    return NextResponse.json(
-      { error: UNIFORM_RESULTS_NOT_FOUND },
-      { status: 404 }
+      { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
 
-  const publishedMarks = await prisma.examMark.findMany({
-    where: {
-      studentId: student.id,
-      status: EXAM_MARK_STATUSES.PUBLISHED,
-      ...(termId ? { examTermId: termId } : {}),
-    },
-    include: {
-      subject: { select: { name: true, code: true } },
-      examTerm: { select: { id: true, name: true, academicYear: true, createdAt: true } },
-    },
-    orderBy: [
-      { examTerm: { createdAt: "desc" } },
-      { subject: { name: "asc" } },
-    ],
-  });
-
-  if (publishedMarks.length === 0) {
+  const data = await verifyAndLoadPublicResults(parsed.data);
+  if (!data) {
     return NextResponse.json(
       { error: UNIFORM_RESULTS_NOT_FOUND },
-      { status: 404 }
+      { status: 404, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
-
-  const activeTerm = termId
-    ? publishedMarks[0]!.examTerm
-    : publishedMarks[0]!.examTerm;
-  const termMarks = publishedMarks.filter((m) => m.examTermId === activeTerm.id);
 
   const pdfBytes = await generateMarksheetPdf(
     {
-      schoolId: student.schoolId,
-      name: student.name,
+      schoolId: data.student.schoolId,
+      name: data.student.name,
       dob: "",
       gender: "",
       parentName: "",
       parentWhatsapp: "",
     },
     {
-      displayName: student.schoolClass.displayName,
-      academicYear: student.schoolClass.academicYear,
+      displayName: data.student.classDisplayName,
+      academicYear: data.student.academicYear,
     },
     {
-      name: activeTerm.name,
-      academicYear: activeTerm.academicYear,
+      name: data.selectedTerm.name,
+      academicYear: data.selectedTerm.academicYear,
     },
-    termMarks.map((m) => ({
-      subjectName: m.subject.name,
-      subjectCode: m.subject.code,
+    data.marks.map((m) => ({
+      subjectName: m.subjectName,
+      subjectCode: m.subjectCode,
       marksObtained: m.marksObtained,
       maxMarks: m.maxMarks,
       grade: m.grade,
       remarks: m.remarks,
     })),
     {
-      schoolName: settings?.schoolName ?? env.SCHOOL_NAME,
-      schoolCode: settings?.schoolCode ?? "SCH",
+      schoolName: data.schoolName,
+      schoolCode: data.schoolCode,
     }
   );
+
+  const safeSchoolId = data.student.schoolId.replace(/[^A-Za-z0-9_-]/g, "");
 
   return new NextResponse(Buffer.from(pdfBytes), {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="marksheet-${student.schoolId}.pdf"`,
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-store",
+      "Content-Disposition": `attachment; filename="marksheet-${safeSchoolId}.pdf"`,
+      ...PRIVATE_NO_STORE_HEADERS,
     },
   });
 }

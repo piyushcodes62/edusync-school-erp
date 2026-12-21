@@ -713,6 +713,23 @@ export async function settlePaymentTransaction(
         };
       }
 
+      if (input.gatewayPaymentId) {
+        const duplicateGatewayTx = await txClient.paymentTransaction.findFirst({
+          where: {
+            gatewayPaymentId: input.gatewayPaymentId,
+            id: { not: input.transactionId },
+            status: PAYMENT_STATUSES.PAID,
+          },
+          select: { id: true },
+        });
+        if (duplicateGatewayTx) {
+          throw new PaymentError(
+            409,
+            "Gateway payment ID has already been redeemed for another transaction"
+          );
+        }
+      }
+
       const now = new Date();
       const updatedCount = await txClient.paymentTransaction.updateMany({
         where: {

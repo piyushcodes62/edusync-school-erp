@@ -167,10 +167,11 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
 
     await logoutThroughUi(page);
 
-    // Public /results lookup by School ID + DOB
+    // Public /results lookup via POST verification (School ID + DOB + Parent Mobile last 4)
     await page.goto("/results");
     await page.locator("#schoolId").fill("SCH-2026-0001");
     await page.locator("#dob").fill("2015-05-14");
+    await page.locator("#parentPhoneLast4").fill("0001");
     await page.getByRole("button", { name: /View Result/i }).click();
 
     await expect(page.getByText("Aarav Patel")).toBeVisible();
@@ -523,30 +524,49 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
       rahulLocked = false;
       await expect(rahulRow).toContainText("UNLOCKED");
 
-      // Public /results lookup always requires School ID + DOB (uniform non-enumerating errors)
+      // Public /results lookup enforces POST multi-factor verification (no DOB in URLs)
       await page.goto("/results");
       await expect(page.locator("#dob")).toHaveAttribute("required", "");
-      const noDobApiRes = await page.request.get(
+      await expect(page.locator("#parentPhoneLast4")).toHaveAttribute("required", "");
+      const rejectedGetRes = await page.request.get(
         "/api/results?schoolId=SCH-2026-0001"
       );
-      expect(noDobApiRes.status()).toBe(400);
+      expect(rejectedGetRes.status()).toBe(405);
 
       await page.locator("#schoolId").fill("SCH-2026-0001");
       await page.locator("#dob").fill("2000-01-01");
+      await page.locator("#parentPhoneLast4").fill("0001");
       await page.getByRole("button", { name: /View Result/i }).click();
       await expect(
         page.getByText(/No published results found matching/i)
       ).toBeVisible();
 
       await page.locator("#dob").fill("2015-05-14");
+      await page.locator("#parentPhoneLast4").fill("0001");
       await page.getByRole("button", { name: /View Result/i }).click();
       await expect(page.getByText("Aarav Patel")).toBeVisible();
 
-      const publicPdfHref = await page
-        .getByRole("link", { name: /Download Printable Marksheet PDF/i })
-        .getAttribute("href");
-      expect(publicPdfHref).toContain("/api/results/pdf");
-      await expectPdfResponse(page, publicPdfHref!);
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page
+          .getByRole("button", { name: /Download Printable Marksheet PDF/i })
+          .click(),
+      ]);
+      expect(download.suggestedFilename()).toContain("SCH-2026-0001");
+
+      const pdfRes = await page.request.post("/api/results/pdf", {
+        headers: { origin: "http://localhost:3000" },
+        data: {
+          schoolId: "SCH-2026-0001",
+          dob: "2015-05-14",
+          parentPhoneLast4: "0001",
+        },
+      });
+      expect(pdfRes.status()).toBe(200);
+      expect(pdfRes.headers()["content-type"]).toContain("application/pdf");
+      const pdfBuf = await pdfRes.body();
+      expect(pdfBuf.subarray(0, 5).toString("utf8")).toBe("%PDF-");
+      expect(pdfBuf.byteLength).toBeGreaterThan(200);
 
       // Verify Admin settings toggle & AuditLog filter
       await page.goto("/admin");
