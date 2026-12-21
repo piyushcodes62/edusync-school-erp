@@ -20,25 +20,17 @@ import { Footer } from "@/components/ui/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { getPublicSchoolContext } from "@/components/ui/server-context";
-import { prisma } from "@/lib/prisma";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [ctx, classes, activeStudentCount] = await Promise.all([
+  const [ctx, homeData] = await Promise.all([
     getPublicSchoolContext(),
-    prisma.schoolClass.findMany({
-      orderBy: [{ name: "asc" }, { section: "asc" }],
-      select: {
-        id: true,
-        displayName: true,
-        academicYear: true,
-        admissionFeeInr: true,
-        monthlyFeeInr: true,
-      },
-    }),
-    prisma.student.count({ where: { status: "ACTIVE" } }),
+    convexQuery(convexInternal.dataCore.getHomePageData, {}),
   ]);
+  const classes = homeData.classes;
+  const activeStudentCount = homeData.activeStudentCount;
 
   const academicYear = classes[0]?.academicYear ?? String(new Date().getFullYear());
 

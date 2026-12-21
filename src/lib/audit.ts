@@ -1,4 +1,7 @@
-import { prisma } from "@/lib/prisma";
+import {
+  convexInternal,
+  convexMutation,
+} from "@/lib/convex-server";
 import { getClientIp } from "@/lib/rate-limit";
 
 const REDACTED_KEYS = new Set([
@@ -12,8 +15,8 @@ const REDACTED_KEYS = new Set([
   "whatsapptoken",
 ]);
 
-function sanitizeDetails(details: unknown): string | null {
-  if (details === undefined || details === null) return null;
+function sanitizeDetails(details: unknown): string | undefined {
+  if (details === undefined || details === null) return undefined;
   if (typeof details === "string") return details.slice(0, 4000);
   try {
     const json = JSON.stringify(details, (key, value: unknown) => {
@@ -22,9 +25,9 @@ function sanitizeDetails(details: unknown): string | null {
       }
       return value;
     });
-    return json ? json.slice(0, 4000) : null;
+    return json ? json.slice(0, 4000) : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -39,20 +42,18 @@ export interface AuditLogInput {
 }
 
 export async function recordAuditLog(input: AuditLogInput): Promise<void> {
-  const ipAddress = input.req ? getClientIp(input.req) : null;
+  const ipAddress = input.req ? getClientIp(input.req) : undefined;
   const rawUa = input.req?.headers.get("user-agent");
-  const userAgent = rawUa ? rawUa.slice(0, 512) : null;
+  const userAgent = rawUa ? rawUa.slice(0, 512) : undefined;
 
-  await prisma.auditLog.create({
-    data: {
-      actorUserId: input.actorUserId ?? null,
-      actorRole: input.actorRole ?? null,
-      action: input.action,
-      targetEntity: input.targetEntity,
-      targetId: input.targetId ?? null,
-      detailsJson: sanitizeDetails(input.details),
-      ipAddress,
-      userAgent,
-    },
+  await convexMutation(convexInternal.dataCore.createAuditLog, {
+    actorUserId: input.actorUserId ?? undefined,
+    actorRole: input.actorRole ?? undefined,
+    action: input.action,
+    targetEntity: input.targetEntity,
+    targetId: input.targetId ?? undefined,
+    detailsJson: sanitizeDetails(input.details),
+    ipAddress,
+    userAgent,
   });
 }

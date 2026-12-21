@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
-import { INVOICE_STATUSES, ROLES, STUDENT_STATUSES } from "@/lib/constants";
+import { INVOICE_STATUSES, ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { computeSchoolDueDateForMonth } from "@/lib/dates";
-import { prisma } from "@/lib/prisma";
 import { billingMonthSchema } from "@/lib/validators";
 
 const VALID_INVOICE_STATUSES = new Set<string>(Object.values(INVOICE_STATUSES));
@@ -14,13 +18,6 @@ const generateInvoicesSchema = z
     billingMonth: billingMonthSchema,
   })
   .strict();
-
-function computeDueDateForMonth(
-  billingMonth: string,
-  monthlyDueDay: number
-): Date {
-  return computeSchoolDueDateForMonth(billingMonth, monthlyDueDay);
-}
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
@@ -43,43 +40,13 @@ export async function GET(req: Request) {
     );
   }
 
-  const invoices = await prisma.feeInvoice.findMany({
-    take: 200,
-    where: {
-      ...(billingMonth ? { billingMonth } : {}),
-      ...(status ? { status } : {}),
-    },
-    orderBy: [{ billingMonth: "desc" }, { createdAt: "desc" }],
-    include: {
-      student: {
-        select: {
-          id: true,
-          schoolId: true,
-          name: true,
-          parentName: true,
-          parentWhatsapp: true,
-          parentEmail: true,
-          schoolClass: {
-            select: { id: true, displayName: true },
-          },
-        },
-      },
-      transactions: {
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          amountInr: true,
-          method: true,
-          status: true,
-          utrNumber: true,
-          proofFileId: true,
-          rejectionReason: true,
-          verifiedAt: true,
-          createdAt: true,
-        },
-      },
-    },
-  });
+  const invoices = await convexQuery(
+    convexInternal.dataAdmin.listAdminInvoices,
+    {
+      billingMonth: billingMonth || undefined,
+      status: status || undefined,
+    }
+  );
 
   return NextResponse.json({ invoices });
 }
@@ -110,79 +77,29 @@ export async function POST(req: Request) {
   }
 
   const { billingMonth } = parsed.data;
-  const now = new Date();
+  const ctxData = await convexQuery(
+    convexInternal.dataCore.getPublicContextData,
+    {}
+  );
+  const monthlyDueDay = ctxData.settings?.monthlyDueDay ?? 10;
+  const dueDate = computeSchoolDueDateForMonth(billingMonth, monthlyDueDay);
 
-  const settings = await prisma.schoolSettings.findUnique({
-    where: { id: "default" },
-  });
-  const monthlyDueDay = settings?.monthlyDueDay ?? 10;
-  const dueDate = computeDueDateForMonth(billingMonth, monthlyDueDay);
-
-  const [activeStudents, existingInvoices] = await Promise.all([
-    prisma.student.findMany({
-      where: { status: STUDENT_STATUSES.ACTIVE },
-      include: { schoolClass: true },
-    }),
-    prisma.feeInvoice.findMany({
-      where: { billingMonth },
-      select: { studentId: true },
-    }),
-  ]);
-
-  const existingIds = new Set(existingInvoices.map((i) => i.studentId));
-  const compactMonth = billingMonth.replace("-", "");
-  const toCreate = activeStudents
-    .filter((s) => !existingIds.has(s.id))
-    .map((student) => {
-      const baseAmountInr = student.schoolClass.monthlyFeeInr;
-      const breakdown = [
-        {
-          label: `Tuition Fee (${student.schoolClass.displayName})`,
-          amountInr: baseAmountInr,
-        },
-      ];
-      return {
-        invoiceRef: `FEE-${compactMonth}-${student.schoolId}`,
-        studentId: student.id,
-        billingMonth,
-        title: `Monthly Tuition Fee (${billingMonth})`,
-        breakdownJson: JSON.stringify(breakdown),
-        baseAmountInr,
-        lateFeeInr: 0,
-        totalAmountInr: baseAmountInr,
-        dueDate,
-        status:
-          now > dueDate ? INVOICE_STATUSES.OVERDUE : INVOICE_STATUSES.PENDING,
-      };
-    });
-
-  let createdCount = 0;
-  if (toCreate.length > 0) {
-    try {
-      const batch = await prisma.feeInvoice.createMany({
-        data: toCreate,
-      });
-      createdCount = batch.count;
-    } catch {
-      // Fallback for concurrent duplicate inserts across SQLite/PostgreSQL
-      for (const row of toCreate) {
-        try {
-          await prisma.feeInvoice.create({ data: row });
-          createdCount += 1;
-        } catch {
-          // skip duplicate
-        }
-      }
+  const res = await convexMutation(
+    convexInternal.dataAdmin.generateMonthlyInvoices,
+    {
+      actorUserId: auth.user.id,
+      billingMonth,
+      dueDateMs: dueDate.getTime(),
+      monthTitle: billingMonth,
     }
-  }
-  const skippedCount = activeStudents.length - createdCount;
+  );
 
   return NextResponse.json(
     {
       billingMonth,
-      createdCount,
-      skippedCount,
-      totalActiveStudents: activeStudents.length,
+      createdCount: res.created,
+      skippedCount: res.skipped,
+      totalActiveStudents: res.totalActiveStudents,
     },
     { status: 201 }
   );

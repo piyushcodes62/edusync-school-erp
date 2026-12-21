@@ -1,27 +1,12 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
-import { LEAVE_STATUSES, ROLES } from "@/lib/constants";
-import { prisma } from "@/lib/prisma";
+import { ROLES } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import {
   assertTeacherClassAccess,
   authorizationErrorResponse,
   isAuthorizationError,
 } from "@/lib/rbac";
-import { idParamSchema } from "@/lib/validators";
-
-const leavesQuerySchema = z
-  .object({
-    classId: idParamSchema.optional(),
-    status: z
-      .enum([
-        LEAVE_STATUSES.PENDING,
-        LEAVE_STATUSES.APPROVED,
-        LEAVE_STATUSES.REJECTED,
-      ])
-      .optional(),
-  })
-  .strict();
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.TEACHER]);
@@ -29,61 +14,26 @@ export async function GET(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const parsed = leavesQuerySchema.safeParse({
-      classId: url.searchParams.get("classId") || undefined,
-      status: url.searchParams.get("status") || undefined,
-    });
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Invalid query parameters" },
-        { status: 400 }
-      );
-    }
+    const classId = url.searchParams.get("classId")?.trim() || undefined;
+    const status = url.searchParams.get("status")?.trim() || undefined;
 
-    const { classId, status } = parsed.data;
+    let resolvedClassId: string | undefined;
     if (classId) {
-      await assertTeacherClassAccess(auth.user.id, classId);
+      const access = await assertTeacherClassAccess(auth.user.id, classId);
+      resolvedClassId = access.classId ?? undefined;
     }
 
-    const assignments = await prisma.teacherAssignment.findMany({
-      where: {
+    const leaves = await convexQuery(
+      convexInternal.dataTeacher.listTeacherLeaves,
+      {
         teacherId: auth.user.id,
-        ...(classId ? { classId } : {}),
-      },
-      select: { classId: true },
-    });
-
-    const assignedClassIds = Array.from(
-      new Set(assignments.map((a) => a.classId))
+        status,
+      }
     );
-
-    if (assignedClassIds.length === 0) {
-      return NextResponse.json({ leaves: [] });
-    }
-
-    const leaves = await prisma.leaveApplication.findMany({
-      where: {
-        classId: { in: assignedClassIds },
-        ...(status ? { status } : {}),
-      },
-      include: {
-        student: {
-          select: {
-            id: true,
-            schoolId: true,
-            name: true,
-            parentName: true,
-            parentWhatsapp: true,
-          },
-        },
-        schoolClass: {
-          select: { id: true, displayName: true },
-        },
-      },
-      orderBy: { createdAt: "desc" },
-    });
-
-    return NextResponse.json({ leaves });
+    const filtered = resolvedClassId
+      ? leaves.filter((l) => l.classId === resolvedClassId)
+      : leaves;
+    return NextResponse.json({ leaves: filtered });
   } catch (err) {
     if (isAuthorizationError(err)) {
       return authorizationErrorResponse(err);

@@ -1,6 +1,19 @@
 import { ConvexError, v } from "convex/values";
-import { internalMutation } from "./lib/server";
+import { internalMutation, internalQuery } from "./lib/server";
 import { DEMO_RESERVED_EMAILS, ROLES } from "./constants";
+
+export const hasActiveAdmin = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const existingAdmin = await ctx.db
+      .query("users")
+      .withIndex("by_role_active", (q) =>
+        q.eq("role", ROLES.ADMIN).eq("isActive", true)
+      )
+      .first();
+    return Boolean(existingAdmin);
+  },
+});
 
 /**
  * Non-destructive, idempotent initial production administrator provisioning.

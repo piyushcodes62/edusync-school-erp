@@ -2,12 +2,11 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  EXAM_MARK_STATUSES,
   STUDENT_STATUSES,
   computeGrade,
 } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { isoDateSchema, schoolIdSchema } from "@/lib/validators";
 
 export const UNIFORM_RESULTS_NOT_FOUND =
@@ -78,26 +77,10 @@ export async function verifyAndLoadPublicResults(
   input: z.infer<typeof publicResultLookupSchema>
 ) {
   const env = getEnv();
-  const [settings, student] = await Promise.all([
-    prisma.schoolSettings.findUnique({ where: { id: "default" } }),
-    prisma.student.findUnique({
-      where: { schoolId: input.schoolId },
-      select: {
-        id: true,
-        schoolId: true,
-        name: true,
-        dob: true,
-        parentWhatsapp: true,
-        status: true,
-        schoolClass: {
-          select: {
-            displayName: true,
-            academicYear: true,
-          },
-        },
-      },
-    }),
-  ]);
+  const { settings, student, marks: publishedMarks } = await convexQuery(
+    convexInternal.dataPortal.loadStudentForPublicResults,
+    { schoolId: input.schoolId }
+  );
 
   const actualLast4 = student ? extractLast4Digits(student.parentWhatsapp) : "";
   const dobMatches = student ? safeEqualStrings(input.dob, student.dob) : false;
@@ -115,22 +98,6 @@ export async function verifyAndLoadPublicResults(
     return null;
   }
 
-  const publishedMarks = await prisma.examMark.findMany({
-    where: {
-      studentId: student.id,
-      status: EXAM_MARK_STATUSES.PUBLISHED,
-    },
-    include: {
-      subject: {
-        select: { name: true, code: true },
-      },
-      examTerm: {
-        select: { id: true, name: true, academicYear: true, createdAt: true },
-      },
-    },
-    orderBy: [{ examTerm: { createdAt: "desc" } }, { subject: { name: "asc" } }],
-  });
-
   if (publishedMarks.length === 0) {
     return null;
   }
@@ -140,13 +107,13 @@ export async function verifyAndLoadPublicResults(
     { termId: string; termRef: string; name: string; academicYear: string }
   >();
   for (const m of publishedMarks) {
-    const termRef = computePublicTermRef(m.examTerm.id);
+    const termRef = computePublicTermRef(m.examTermId);
     if (!termMap.has(termRef)) {
       termMap.set(termRef, {
-        termId: m.examTerm.id,
+        termId: m.examTermId,
         termRef,
-        name: m.examTerm.name,
-        academicYear: m.examTerm.academicYear,
+        name: m.examTermName,
+        academicYear: m.examTermAcademicYear,
       });
     }
   }
@@ -175,9 +142,9 @@ export async function verifyAndLoadPublicResults(
     totalObtained += m.marksObtained;
     totalMax += m.maxMarks;
     return {
-      examTermName: m.examTerm.name,
-      subjectName: m.subject.name,
-      subjectCode: m.subject.code,
+      examTermName: m.examTermName,
+      subjectName: m.subjectName,
+      subjectCode: m.subjectCode,
       marksObtained: m.marksObtained,
       maxMarks: m.maxMarks,
       grade: m.grade,
@@ -195,8 +162,8 @@ export async function verifyAndLoadPublicResults(
     student: {
       schoolId: student.schoolId,
       name: student.name,
-      classDisplayName: student.schoolClass.displayName,
-      academicYear: student.schoolClass.academicYear,
+      classDisplayName: student.classDisplayName,
+      academicYear: student.academicYear,
     },
     terms: termEntries.map(({ termRef, name, academicYear }) => ({
       termRef,

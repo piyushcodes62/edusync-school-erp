@@ -2,8 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 
 const createClassSchema = z
   .object({
@@ -23,21 +28,7 @@ export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
 
-  const classes = await prisma.schoolClass.findMany({
-    orderBy: [{ academicYear: "desc" }, { name: "asc" }, { section: "asc" }],
-    include: {
-      subjects: {
-        orderBy: { name: "asc" },
-      },
-      _count: {
-        select: {
-          students: true,
-          subjects: true,
-        },
-      },
-    },
-  });
-
+  const classes = await convexQuery(convexInternal.dataAdmin.listAdminClasses, {});
   return NextResponse.json({ classes });
 }
 
@@ -63,35 +54,17 @@ export async function POST(req: Request) {
     );
   }
 
-  const { name, section, academicYear, admissionFeeInr, monthlyFeeInr } =
-    parsed.data;
-  const displayName = `${name} - ${section}`;
-
   try {
-    const schoolClass = await prisma.schoolClass.create({
-      data: {
-        name,
-        section,
-        displayName,
-        academicYear,
-        admissionFeeInr,
-        monthlyFeeInr,
-      },
-    });
-
+    const schoolClass = await convexMutation(
+      convexInternal.dataAdmin.createAdminClass,
+      parsed.data
+    );
     return NextResponse.json({ schoolClass }, { status: 201 });
   } catch (err) {
-    const code = (err as { code?: unknown })?.code;
-    if (code === "P2002") {
-      return NextResponse.json(
-        { error: "A class with this name, section, and year already exists" },
-        { status: 409 }
-      );
-    }
-    console.error("POST /api/admin/classes error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to create class" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

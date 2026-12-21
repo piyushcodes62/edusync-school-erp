@@ -9,20 +9,13 @@
     "lint": "next lint",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "db:push:postgres": "prisma db push --schema=prisma/schema.postgresql.prisma",
-    "db:seed": "tsx prisma/seed.ts",
-    "db:seed:dev": "tsx prisma/seed-dev.ts",
-    "db:bootstrap:prod": "tsx prisma/bootstrap.ts",
-    "db:backup": "tsx scripts/backup-prisma-db.ts",
+    "db:seed:dev": "tsx scripts/seed-convex-dev.ts",
+    "db:bootstrap:prod": "tsx scripts/bootstrap-convex-admin.ts --prod",
     "db:migrate:convex": "tsx scripts/migrate-prisma-to-convex.ts",
     "convex:bootstrap:admin": "tsx scripts/bootstrap-convex-admin.ts",
     "convex:codegen": "convex codegen --typecheck enable"
   },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
-  },
   "dependencies": {
-    "@prisma/client": "^6.5.0",
     "@vercel/blob": "^3.0.0",
     "bcryptjs": "^2.4.3",
     "convex": "^1.52.0",
@@ -48,7 +41,6 @@
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.29",
     "postcss": "^8.5.3",
-    "prisma": "^6.5.0",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.19.3",
     "typescript": "^5.8.0",

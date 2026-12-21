@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
-import { LEAVE_STATUSES, ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
+import { ROLES } from "@/lib/constants";
 import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { sanitizeText } from "@/lib/sanitize";
 import { idParamSchema, isoDateSchema } from "@/lib/validators";
 
@@ -32,29 +32,17 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const studentId = url.searchParams.get("studentId") || undefined;
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
-
-    const leaves = await prisma.leaveApplication.findMany({
-      where: { studentId: student.id },
-      orderBy: { createdAt: "desc" },
+    const data = await convexQuery(convexInternal.dataPortal.listPortalLeaves, {
+      userId: auth.user.id,
+      studentId,
     });
 
-    return NextResponse.json({
-      student: {
-        id: student.id,
-        schoolId: student.schoolId,
-        name: student.name,
-      },
-      leaves,
-    });
+    return NextResponse.json(data);
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/leaves error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load leave applications" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -84,28 +72,23 @@ export async function POST(req: Request) {
       );
     }
 
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
-
-    const leave = await prisma.leaveApplication.create({
-      data: {
-        studentId: student.id,
-        classId: student.classId,
+    const leave = await convexMutation(
+      convexInternal.dataPortal.createPortalLeave,
+      {
+        userId: auth.user.id,
+        studentId,
         startDate,
         endDate,
         reason: sanitizeText(reason),
-        status: LEAVE_STATUSES.PENDING,
-      },
-    });
+      }
+    );
 
     return NextResponse.json({ leave }, { status: 201 });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("POST /api/portal/leaves error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to submit leave application" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

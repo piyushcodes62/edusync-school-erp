@@ -2,8 +2,8 @@ import React from "react";
 import { redirect } from "next/navigation";
 import { getSessionFromCookies } from "@/lib/auth";
 import { ROLES, STUDENT_STATUSES } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { PortalShell } from "@/components/portal/PortalShell";
 
 export const dynamic = "force-dynamic";
@@ -25,21 +25,20 @@ export default async function PortalLayout({
     redirect("/");
   }
 
-  const [settings, ownedStudents] = await Promise.all([
-    prisma.schoolSettings.findUnique({ where: { id: "default" } }),
-    prisma.student.findMany({
-      where: { parentUserId: user.id },
-      include: { schoolClass: { select: { displayName: true } } },
-      orderBy: { createdAt: "asc" },
+  const [ctxData, portalData] = await Promise.all([
+    convexQuery(convexInternal.dataCore.getPublicContextData, {}),
+    convexQuery(convexInternal.dataCore.getPortalLayoutData, {
+      userId: user.id,
     }),
   ]);
 
+  const ownedStudents = portalData?.students ?? [];
   const primaryStudent =
     ownedStudents.find((s) => s.status === STUDENT_STATUSES.ACTIVE) ??
     ownedStudents[0] ??
     null;
 
-  const schoolName = settings?.schoolName ?? getEnv().SCHOOL_NAME;
+  const schoolName = ctxData.settings?.schoolName ?? getEnv().SCHOOL_NAME;
 
   return (
     <PortalShell
@@ -47,7 +46,7 @@ export default async function PortalLayout({
       userName={user.name}
       studentName={primaryStudent?.name ?? null}
       studentSchoolId={primaryStudent?.schoolId ?? null}
-      studentClass={primaryStudent?.schoolClass.displayName ?? null}
+      studentClass={primaryStudent?.className ?? null}
     >
       {children}
     </PortalShell>

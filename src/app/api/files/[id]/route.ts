@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
-import { ROLES, UPLOAD_PURPOSES } from "@/lib/constants";
-import { prisma } from "@/lib/prisma";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import {
   isUploadError,
   readStoredFileBytes,
@@ -22,88 +21,25 @@ export async function GET(
     return NextResponse.json({ error: "Invalid file ID" }, { status: 400 });
   }
 
-  const file = await prisma.uploadedFile.findUnique({
-    where: { id: parsedId.data },
-  });
+  const lookup = await convexQuery(
+    convexInternal.dataCore.getAuthorizedFileRecord,
+    {
+      fileId: parsedId.data,
+      requesterId: auth.user.id,
+      requesterRole: auth.user.role,
+    }
+  );
 
-  if (!file) {
+  if (!lookup.found) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
-
-  const { user } = auth;
-  let allowed = false;
-
-  if (user.role === ROLES.ADMIN) {
-    allowed = true;
-  } else if (user.role === ROLES.PARENT_STUDENT) {
-    const ownedStudents = await prisma.student.findMany({
-      where: { parentUserId: user.id },
-      select: { id: true, classId: true },
-    });
-    const ownedStudentIds = new Set(ownedStudents.map((s) => s.id));
-    const ownedClassIds = Array.from(new Set(ownedStudents.map((s) => s.classId)));
-
-    if (
-      (file.ownerStudentId && ownedStudentIds.has(file.ownerStudentId)) ||
-      file.uploadedByUserId === user.id
-    ) {
-      allowed = true;
-    } else if (
-      file.purpose === UPLOAD_PURPOSES.MODULE_PDF &&
-      ownedClassIds.length > 0
-    ) {
-      if (file.ownerClassId && ownedClassIds.includes(file.ownerClassId)) {
-        const publishedModule = await prisma.studyModule.findFirst({
-          where: {
-            pdfFileId: file.id,
-            classId: file.ownerClassId,
-            isPublished: true,
-          },
-          select: { id: true },
-        });
-        if (publishedModule) {
-          allowed = true;
-        }
-      } else {
-        const publishedModule = await prisma.studyModule.findFirst({
-          where: {
-            pdfFileId: file.id,
-            classId: { in: ownedClassIds },
-            isPublished: true,
-          },
-          select: { id: true },
-        });
-        if (publishedModule) {
-          allowed = true;
-        }
-      }
-    }
-  } else if (user.role === ROLES.TEACHER) {
-    if (file.uploadedByUserId === user.id) {
-      allowed = true;
-    } else if (
-      file.purpose === UPLOAD_PURPOSES.MODULE_PDF &&
-      file.ownerClassId
-    ) {
-      const assignment = await prisma.teacherAssignment.findFirst({
-        where: {
-          teacherId: user.id,
-          classId: file.ownerClassId,
-        },
-        select: { id: true },
-      });
-      if (assignment) {
-        allowed = true;
-      }
-    }
-  }
-
-  if (!allowed) {
+  if (!lookup.allowed || !lookup.file) {
     return NextResponse.json(
       { error: "Forbidden: file access denied" },
       { status: 403 }
     );
   }
+  const file = lookup.file;
 
   let bytes: Uint8Array | null;
   try {

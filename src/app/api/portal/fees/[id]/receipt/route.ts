@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { INVOICE_STATUSES, PAYMENT_STATUSES, ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateFeeReceiptPdf } from "@/lib/pdf";
-import { prisma } from "@/lib/prisma";
-import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
+import { getOwnedStudentOrThrow } from "@/lib/rbac";
 
 export async function GET(
   req: Request,
@@ -21,36 +21,32 @@ export async function GET(
     const { id } = await context.params;
     const url = new URL(req.url);
     const studentId = url.searchParams.get("studentId") || undefined;
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
+    if (studentId) {
+      await getOwnedStudentOrThrow(auth.user, studentId);
+    }
 
-    const [invoice, settings] = await Promise.all([
-      prisma.feeInvoice.findUnique({
-        where: { id },
-        include: {
-          transactions: {
-            where: { status: PAYMENT_STATUSES.PAID },
-            orderBy: { verifiedAt: "desc" },
-            take: 1,
-          },
-        },
-      }),
-      prisma.schoolSettings.findUnique({ where: { id: "default" } }),
-    ]);
+    const receiptData = await convexQuery(
+      convexInternal.dataPortal.getPortalFeeReceiptData,
+      {
+        userId: auth.user.id,
+        feeInvoiceId: id,
+      }
+    );
 
-    if (!invoice) {
+    if (!receiptData.found) {
       return NextResponse.json(
         { error: "Fee invoice not found" },
         { status: 404 }
       );
     }
-
-    if (invoice.studentId !== student.id) {
+    if (receiptData.forbidden) {
       return NextResponse.json(
         { error: "Forbidden: receipt access denied" },
         { status: 403 }
       );
     }
 
+    const { invoice, student, paidTx, settings } = receiptData;
     if (invoice.status !== INVOICE_STATUSES.PAID) {
       return NextResponse.json(
         { error: "Receipt is only available for paid invoices" },
@@ -59,12 +55,38 @@ export async function GET(
     }
 
     const pdfBytes = await generateFeeReceiptPdf(
-      invoice,
-      student,
-      invoice.transactions[0] ?? null,
+      {
+        invoiceRef: invoice.invoiceRef,
+        billingMonth: invoice.billingMonth,
+        title: invoice.title,
+        breakdownJson: JSON.stringify(invoice.breakdownItems),
+        baseAmountInr: invoice.baseAmountInr,
+        lateFeeInr: invoice.lateFeeInr,
+        totalAmountInr: invoice.totalAmountInr,
+        paidAt: invoice.paidAt,
+      },
+      {
+        schoolId: student.schoolId,
+        name: student.name,
+        dob: "",
+        gender: "",
+        parentName: student.parentName,
+        parentWhatsapp: student.parentWhatsapp,
+      },
+      paidTx
+        ? {
+            id: paidTx.id,
+            amountInr: invoice.totalAmountInr,
+            method: paidTx.method,
+            status: PAYMENT_STATUSES.PAID,
+            utrNumber: paidTx.utrNumber,
+            gatewayPaymentId: paidTx.gatewayPaymentId,
+            verifiedAt: paidTx.verifiedAt,
+          }
+        : null,
       {
         schoolName: settings?.schoolName ?? getEnv().SCHOOL_NAME,
-        schoolCode: settings?.schoolCode ?? "SCH",
+        schoolCode: "SCH",
       }
     );
 
@@ -80,13 +102,10 @@ export async function GET(
       },
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/fees/[id]/receipt error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to generate fee receipt" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

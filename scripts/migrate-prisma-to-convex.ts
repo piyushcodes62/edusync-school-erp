@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PrismaClient } from "@prisma/client";
 import { ConvexHttpClient } from "convex/browser";
 
 const BATCH_SIZE = 50; // Stay well within Convex Free plan S16 limits
@@ -113,109 +112,15 @@ async function runMigration() {
   const backupPathArg = process.argv.find(
     (arg, idx) => idx >= 2 && arg !== "--prod"
   );
-  let sourceCounts: Record<string, number>;
-  let sourceData: Record<string, Array<Record<string, unknown>>>;
-
-  if (backupPathArg) {
-    const raw = await fs.readFile(path.resolve(backupPathArg), "utf8");
-    const validated = await validateBackupPayload(raw);
-    sourceCounts = validated.counts;
-    sourceData = validated.data;
-  } else {
-    const prisma = new PrismaClient();
-    try {
-      const [
-        schoolSettings,
-        users,
-        schoolClasses,
-        subjects,
-        teacherAssignments,
-        schoolIdSequences,
-        uploadedFiles,
-        students,
-        admissionApplications,
-        feeInvoices,
-        paymentTransactions,
-        attendanceRecords,
-        leaveApplications,
-        examTerms,
-        examMarks,
-        studyModules,
-        moduleProgress,
-        quizTests,
-        quizQuestions,
-        quizAttempts,
-        homeworks,
-        timetableEntries,
-        notices,
-        whatsAppLogs,
-        auditLogs,
-      ] = await Promise.all([
-        prisma.schoolSettings.findMany(),
-        prisma.user.findMany(),
-        prisma.schoolClass.findMany(),
-        prisma.subject.findMany(),
-        prisma.teacherAssignment.findMany(),
-        prisma.schoolIdSequence.findMany(),
-        prisma.uploadedFile.findMany(),
-        prisma.student.findMany(),
-        prisma.admissionApplication.findMany(),
-        prisma.feeInvoice.findMany(),
-        prisma.paymentTransaction.findMany(),
-        prisma.attendanceRecord.findMany(),
-        prisma.leaveApplication.findMany(),
-        prisma.examTerm.findMany(),
-        prisma.examMark.findMany(),
-        prisma.studyModule.findMany(),
-        prisma.moduleProgress.findMany(),
-        prisma.quizTest.findMany(),
-        prisma.quizQuestion.findMany(),
-        prisma.quizAttempt.findMany(),
-        prisma.homework.findMany(),
-        prisma.timetableEntry.findMany(),
-        prisma.notice.findMany(),
-        prisma.whatsAppLog.findMany(),
-        prisma.auditLog.findMany(),
-      ]);
-
-      const entries: Array<[string, unknown[]]> = [
-        ["schoolSettings", schoolSettings],
-        ["users", users],
-        ["schoolClasses", schoolClasses],
-        ["subjects", subjects],
-        ["teacherAssignments", teacherAssignments],
-        ["schoolIdSequences", schoolIdSequences],
-        ["uploadedFiles", uploadedFiles],
-        ["students", students],
-        ["admissionApplications", admissionApplications],
-        ["feeInvoices", feeInvoices],
-        ["paymentTransactions", paymentTransactions],
-        ["attendanceRecords", attendanceRecords],
-        ["leaveApplications", leaveApplications],
-        ["examTerms", examTerms],
-        ["examMarks", examMarks],
-        ["studyModules", studyModules],
-        ["moduleProgress", moduleProgress],
-        ["quizTests", quizTests],
-        ["quizQuestions", quizQuestions],
-        ["quizAttempts", quizAttempts],
-        ["homeworks", homeworks],
-        ["timetableEntries", timetableEntries],
-        ["notices", notices],
-        ["whatsAppLogs", whatsAppLogs],
-        ["auditLogs", auditLogs],
-      ];
-
-      sourceCounts = {};
-      sourceData = {};
-      for (const [k, rows] of entries) {
-        sourceCounts[k] = rows.length;
-        sourceData[k] = rows as Array<Record<string, unknown>>;
-      }
-    } finally {
-      await prisma.$disconnect();
-    }
+  if (!backupPathArg) {
+    throw new Error(
+      "Pass a generated EduSync backup JSON path (e.g. ./storage/backups/<backup>.json)."
+    );
   }
+  const raw = await fs.readFile(path.resolve(backupPathArg), "utf8");
+  const validated = await validateBackupPayload(raw);
+  const sourceCounts = validated.counts;
+  const sourceData = validated.data;
 
   let client: ConvexHttpClient | null = null;
   if (!useCliAuth) {

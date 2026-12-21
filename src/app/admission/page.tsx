@@ -2,8 +2,8 @@ import React from "react";
 import { Navbar } from "@/components/ui/Navbar";
 import { Footer } from "@/components/ui/Footer";
 import { getPublicSchoolContext } from "@/components/ui/server-context";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { isDemoPaymentsEnabled } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { AdmissionFlow } from "./AdmissionFlow";
 
 export const dynamic = "force-dynamic";
@@ -16,18 +16,7 @@ export default async function AdmissionPage({
   const [{ id }, ctx, classes] = await Promise.all([
     searchParams,
     getPublicSchoolContext(),
-    prisma.schoolClass.findMany({
-      orderBy: [{ name: "asc" }, { section: "asc" }],
-      select: {
-        id: true,
-        name: true,
-        section: true,
-        displayName: true,
-        academicYear: true,
-        admissionFeeInr: true,
-        monthlyFeeInr: true,
-      },
-    }),
+    convexQuery(convexInternal.dataCore.getPublicClassesList, {}),
   ]);
 
   const demoPaymentsEnabled = isDemoPaymentsEnabled();

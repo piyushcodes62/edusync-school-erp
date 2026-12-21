@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { idParamSchema } from "@/lib/validators";
 
 const moduleProgressBodySchema = z
@@ -39,54 +38,22 @@ export async function POST(
       );
     }
 
-    const student = await getOwnedStudentOrThrow(
-      auth.user,
-      parsed.data.studentId
+    const progress = await convexMutation(
+      convexInternal.dataPortal.togglePortalModuleProgress,
+      {
+        userId: auth.user.id,
+        studentId: parsed.data.studentId,
+        moduleId,
+        completed: parsed.data.completed,
+      }
     );
-
-    const studyModule = await prisma.studyModule.findUnique({
-      where: { id: moduleId },
-    });
-    if (!studyModule) {
-      return NextResponse.json({ error: "Module not found" }, { status: 404 });
-    }
-
-    if (!studyModule.isPublished || studyModule.classId !== student.classId) {
-      return NextResponse.json(
-        { error: "Forbidden: module is not accessible for this student" },
-        { status: 403 }
-      );
-    }
-
-    const completedAt = parsed.data.completed ? new Date() : null;
-    const progress = await prisma.moduleProgress.upsert({
-      where: {
-        studentId_moduleId: {
-          studentId: student.id,
-          moduleId: studyModule.id,
-        },
-      },
-      create: {
-        studentId: student.id,
-        moduleId: studyModule.id,
-        completed: parsed.data.completed,
-        completedAt,
-      },
-      update: {
-        completed: parsed.data.completed,
-        completedAt,
-      },
-    });
 
     return NextResponse.json({ progress });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("POST /api/portal/modules/[id]/progress error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to update module progress" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

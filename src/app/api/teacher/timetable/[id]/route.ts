@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 import {
-  assertTeacherClassAccess,
-  authorizationErrorResponse,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { sanitizeText } from "@/lib/sanitize";
 import { idParamSchema, timeSlotSchema } from "@/lib/validators";
 
@@ -34,16 +33,6 @@ export async function PATCH(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.timetableEntry.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json(
-        { error: "Timetable entry not found" },
-        { status: 404 }
-      );
-    }
-
-    await assertTeacherClassAccess(auth.user.id, existing.classId);
-
     const rawBody: unknown = await req.json().catch(() => null);
     const parsed = updateTimetableSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -53,63 +42,30 @@ export async function PATCH(
       );
     }
 
-    const data = parsed.data;
-    const nextStart = data.startTime ?? existing.startTime;
-    const nextEnd = data.endTime ?? existing.endTime;
-    if (nextEnd <= nextStart) {
-      return NextResponse.json(
-        { error: "endTime must be after startTime" },
-        { status: 400 }
-      );
-    }
-
-    let teacherId = existing.teacherId;
-    if (data.subjectId !== undefined) {
-      const subject = await prisma.subject.findUnique({
-        where: { id: data.subjectId },
-      });
-      if (!subject || subject.classId !== existing.classId) {
-        return NextResponse.json(
-          { error: "Subject does not belong to this class" },
-          { status: 400 }
-        );
+    const entry = await convexMutation(
+      convexInternal.dataTeacher.updateTeacherTimetableEntry,
+      {
+        teacherId: auth.user.id,
+        entryId: id,
+        subjectId: parsed.data.subjectId,
+        dayOfWeek: parsed.data.dayOfWeek,
+        startTime: parsed.data.startTime,
+        endTime: parsed.data.endTime,
+        room:
+          parsed.data.room === undefined
+            ? undefined
+            : parsed.data.room
+            ? sanitizeText(parsed.data.room)
+            : null,
       }
-      const assigned = await prisma.teacherAssignment.findFirst({
-        where: { classId: existing.classId, subjectId: data.subjectId },
-        select: { teacherId: true },
-      });
-      teacherId = assigned?.teacherId ?? auth.user.id;
-    }
-
-    const entry = await prisma.timetableEntry.update({
-      where: { id: existing.id },
-      data: {
-        ...(data.subjectId !== undefined
-          ? { subjectId: data.subjectId, teacherId }
-          : {}),
-        ...(data.dayOfWeek !== undefined ? { dayOfWeek: data.dayOfWeek } : {}),
-        ...(data.startTime !== undefined ? { startTime: data.startTime } : {}),
-        ...(data.endTime !== undefined ? { endTime: data.endTime } : {}),
-        ...(data.room !== undefined
-          ? { room: data.room ? sanitizeText(data.room) : null }
-          : {}),
-      },
-      include: {
-        schoolClass: { select: { id: true, displayName: true } },
-        subject: { select: { id: true, name: true, code: true } },
-        teacher: { select: { id: true, name: true } },
-      },
-    });
+    );
 
     return NextResponse.json({ entry });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("PATCH /api/teacher/timetable/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to update timetable entry" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -126,26 +82,19 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.timetableEntry.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json(
-        { error: "Timetable entry not found" },
-        { status: 404 }
-      );
-    }
-
-    await assertTeacherClassAccess(auth.user.id, existing.classId);
-
-    await prisma.timetableEntry.delete({ where: { id: existing.id } });
+    await convexMutation(
+      convexInternal.dataTeacher.deleteTeacherTimetableEntry,
+      {
+        teacherId: auth.user.id,
+        entryId: id,
+      }
+    );
     return NextResponse.json({ ok: true });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("DELETE /api/teacher/timetable/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to delete timetable entry" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

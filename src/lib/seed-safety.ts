@@ -1,6 +1,9 @@
-import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { ROLES } from "./constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+} from "./convex-server";
 import { emailSchema, passwordSchema } from "./validators";
 
 export const DEMO_SEED_EMAILS: readonly string[] = [
@@ -77,33 +80,19 @@ export interface BootstrapProdResult {
  * Never deletes rows or creates demo accounts/passwords.
  */
 export async function bootstrapProductionDatabase(
-  prisma: PrismaClient,
+  _dbOrNull: unknown = null,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<BootstrapProdResult> {
+  void _dbOrNull;
   const schoolName = (env.SCHOOL_NAME ?? "").trim() || "EduSync Academy";
   const upiId = (env.SCHOOL_UPI_ID ?? "").trim() || "edusync@upi";
   const payeeName = (env.SCHOOL_PAYEE_NAME ?? "").trim() || schoolName;
 
-  await prisma.schoolSettings.upsert({
-    where: { id: "default" },
-    update: {},
-    create: {
-      id: "default",
-      schoolName,
-      schoolCode: "SCH",
-      upiId,
-      payeeName,
-      requireDobForResults: true,
-      lateFeePerDay: 20,
-      monthlyDueDay: 10,
-    },
-  });
-
-  const existingAdminCount = await prisma.user.count({
-    where: { role: ROLES.ADMIN },
-  });
-
-  if (existingAdminCount > 0) {
+  const alreadyHasAdmin = await convexQuery(
+    convexInternal.bootstrap.hasActiveAdmin,
+    {}
+  );
+  if (alreadyHasAdmin) {
     return {
       settingsInitialized: true,
       adminCreated: false,
@@ -149,20 +138,21 @@ export async function bootstrapProductionDatabase(
   const adminName = (env.INITIAL_ADMIN_NAME ?? "").trim() || "School Administrator";
   const passwordHash = await bcrypt.hash(parsedPw.data, 12);
 
-  await prisma.user.create({
-    data: {
+  const res = await convexMutation(
+    convexInternal.bootstrap.provisionInitialAdmin,
+    {
       email: parsedEmail.data,
       name: adminName,
-      role: ROLES.ADMIN,
       passwordHash,
-      isActive: true,
-      mustChangePassword: false,
-    },
-  });
+      schoolName,
+      upiId,
+      payeeName,
+    }
+  );
 
   return {
-    settingsInitialized: true,
-    adminCreated: true,
-    adminEmail: parsedEmail.data,
+    settingsInitialized: res.settingsInitialized,
+    adminCreated: res.adminCreated,
+    adminEmail: res.adminCreated ? parsedEmail.data : null,
   };
 }

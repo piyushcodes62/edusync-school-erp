@@ -3,8 +3,12 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import { idParamSchema } from "@/lib/validators";
 
@@ -49,56 +53,37 @@ export async function POST(
     );
   }
 
-  if (targetUserId === auth.user.id && parsed.data.locked) {
+  try {
+    const res = await convexMutation(
+      convexInternal.dataAdmin.toggleUserLockRecord,
+      {
+        actorUserId: auth.user.id,
+        targetUserId,
+        action: parsed.data.locked ? "LOCK" : "UNLOCK",
+        durationMinutes: 24 * 60,
+      }
+    );
+
+    await recordAuditLog({
+      actorUserId: auth.user.id,
+      actorRole: auth.user.role,
+      action: AUDIT_ACTIONS.USER_LOCK_UPDATED,
+      targetEntity: "User",
+      targetId: res.user.id,
+      details: {
+        targetEmail: res.user.email,
+        locked: parsed.data.locked,
+        lockedUntil: res.user.lockedUntil,
+      },
+      req,
+    });
+
+    return NextResponse.json({ user: res.user });
+  } catch (err) {
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "You cannot lock your own administrator account" },
-      { status: 400 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
-
-  const targetUser = await prisma.user.findUnique({
-    where: { id: targetUserId },
-    select: { id: true, email: true, role: true },
-  });
-
-  if (!targetUser) {
-    return NextResponse.json({ error: "User not found" }, { status: 404 });
-  }
-
-  const lockedUntil = parsed.data.locked
-    ? new Date(Date.now() + 24 * 60 * 60 * 1000)
-    : null;
-
-  const updatedUser = await prisma.user.update({
-    where: { id: targetUserId },
-    data: {
-      lockedUntil,
-      failedLoginAttempts: 0,
-    },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      role: true,
-      isActive: true,
-      lockedUntil: true,
-      failedLoginAttempts: true,
-    },
-  });
-
-  await recordAuditLog({
-    actorUserId: auth.user.id,
-    actorRole: auth.user.role,
-    action: AUDIT_ACTIONS.USER_LOCK_UPDATED,
-    targetEntity: "User",
-    targetId: targetUserId,
-    details: {
-      targetEmail: targetUser.email,
-      locked: parsed.data.locked,
-      lockedUntil: lockedUntil ? lockedUntil.toISOString() : null,
-    },
-    req,
-  });
-
-  return NextResponse.json({ user: updatedUser });
 }

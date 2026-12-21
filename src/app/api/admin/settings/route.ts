@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
-import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
+import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 
 const updateSettingsSchema = z
@@ -35,24 +38,6 @@ const updateSettingsSchema = z
     "At least one setting field is required"
   );
 
-async function getOrCreateSettings() {
-  const env = getEnv();
-  return prisma.schoolSettings.upsert({
-    where: { id: "default" },
-    update: {},
-    create: {
-      id: "default",
-      schoolName: env.SCHOOL_NAME,
-      schoolCode: "SCH",
-      upiId: env.SCHOOL_UPI_ID,
-      payeeName: env.SCHOOL_PAYEE_NAME,
-      requireDobForResults: false,
-      lateFeePerDay: 20,
-      monthlyDueDay: 10,
-    },
-  });
-}
-
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
@@ -60,7 +45,15 @@ export async function GET(req: Request) {
   const limit = await adminMutationLimiter.check(`admin-settings:${auth.user.id}`);
   if (!limit.allowed) return rateLimitResponse(limit);
 
-  const settings = await getOrCreateSettings();
+  const env = getEnv();
+  const settings = await convexMutation(
+    convexInternal.dataAdmin.getOrCreateSettingsData,
+    {
+      defaultSchoolName: env.SCHOOL_NAME,
+      defaultUpiId: env.SCHOOL_UPI_ID,
+      defaultPayeeName: env.SCHOOL_PAYEE_NAME,
+    }
+  );
   return NextResponse.json({ settings });
 }
 
@@ -92,44 +85,30 @@ export async function PATCH(req: Request) {
   const env = getEnv();
   const data = parsed.data;
 
-  const settings = await prisma.schoolSettings.upsert({
-    where: { id: "default" },
-    update: {
-      ...(data.schoolName !== undefined ? { schoolName: data.schoolName } : {}),
-      ...(data.schoolCode !== undefined ? { schoolCode: data.schoolCode } : {}),
-      ...(data.upiId !== undefined ? { upiId: data.upiId } : {}),
-      ...(data.payeeName !== undefined ? { payeeName: data.payeeName } : {}),
-      ...(data.requireDobForResults !== undefined
-        ? { requireDobForResults: data.requireDobForResults }
-        : {}),
-      ...(data.lateFeePerDay !== undefined
-        ? { lateFeePerDay: data.lateFeePerDay }
-        : {}),
-      ...(data.monthlyDueDay !== undefined
-        ? { monthlyDueDay: data.monthlyDueDay }
-        : {}),
-    },
-    create: {
-      id: "default",
-      schoolName: data.schoolName ?? env.SCHOOL_NAME,
-      schoolCode: data.schoolCode ?? "SCH",
-      upiId: data.upiId ?? env.SCHOOL_UPI_ID,
-      payeeName: data.payeeName ?? env.SCHOOL_PAYEE_NAME,
-      requireDobForResults: data.requireDobForResults ?? false,
-      lateFeePerDay: data.lateFeePerDay ?? 20,
-      monthlyDueDay: data.monthlyDueDay ?? 10,
-    },
-  });
+  try {
+    const settings = await convexMutation(
+      convexInternal.dataAdmin.updateAdminSettingsData,
+      {
+        actorUserId: auth.user.id,
+        schoolName: data.schoolName,
+        schoolCode: data.schoolCode,
+        upiId: data.upiId,
+        payeeName: data.payeeName,
+        requireDobForResults: data.requireDobForResults,
+        lateFeePerDay: data.lateFeePerDay,
+        monthlyDueDay: data.monthlyDueDay,
+        defaultSchoolName: env.SCHOOL_NAME,
+        defaultUpiId: env.SCHOOL_UPI_ID,
+        defaultPayeeName: env.SCHOOL_PAYEE_NAME,
+      }
+    );
 
-  await recordAuditLog({
-    actorUserId: auth.user.id,
-    actorRole: auth.user.role,
-    action: AUDIT_ACTIONS.SETTINGS_UPDATED,
-    targetEntity: "SchoolSettings",
-    targetId: settings.id,
-    details: data,
-    req,
-  });
-
-  return NextResponse.json({ settings });
+    return NextResponse.json({ settings });
+  } catch (err) {
+    const mapped = mapConvexError(err);
+    return NextResponse.json(
+      { error: mapped.message },
+      { status: mapped.status }
+    );
+  }
 }

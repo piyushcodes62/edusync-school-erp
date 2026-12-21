@@ -9,8 +9,8 @@ import {
   MAX_UPLOAD_BYTES,
   UploadPurpose,
 } from "@/lib/constants";
+import { convexInternal, convexMutation } from "@/lib/convex-server";
 import { getEnv, isProductionDeployment } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 
 const BLOB_UPLOAD_PREFIX = "edusync-uploads/";
 
@@ -226,18 +226,19 @@ export async function saveValidatedUpload(input: SaveValidatedUploadInput) {
     await fs.writeFile(targetPath, bytes);
   }
 
-  const record = await prisma.uploadedFile.create({
-    data: {
+  const record = await convexMutation(
+    convexInternal.dataCore.createUploadedFileRecord,
+    {
       storageKey,
       originalName,
       mimeType,
       sizeBytes: bytes.byteLength,
       purpose,
-      uploadedByUserId: uploadedByUserId ?? null,
-      ownerStudentId: ownerStudentId ?? null,
-      ownerClassId: ownerClassId ?? null,
-    },
-  });
+      uploadedByUserId: uploadedByUserId ?? undefined,
+      ownerStudentId: ownerStudentId ?? undefined,
+      ownerClassId: ownerClassId ?? undefined,
+    }
+  );
 
   return record;
 }

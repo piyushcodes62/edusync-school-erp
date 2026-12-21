@@ -17,14 +17,14 @@ function loadEnvFile(filePath: string): void {
     ) {
       val = val.slice(1, -1);
     }
-    if (process.env[key] === undefined) {
+    if (process.env[key] === undefined || process.env[key] === "") {
       process.env[key] = val;
     }
   }
 }
 
+loadEnvFile(path.resolve(process.cwd(), ".env.local"));
 loadEnvFile(path.resolve(process.cwd(), ".env"));
-process.env.DATABASE_URL ??= "file:./dev.db";
 process.env.SESSION_SECRET ??=
   "edusync-local-dev-session-secret-key-2026-change-in-production-9f8e7d6c";
 process.env.CRON_SECRET ??=

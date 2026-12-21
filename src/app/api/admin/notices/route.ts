@@ -7,11 +7,15 @@ import {
   NOTICE_AUDIENCES,
   NOTICE_PRIORITIES,
   ROLES,
-  STUDENT_STATUSES,
 } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { rateLimitResponse, whatsappBlastLimiter } from "@/lib/rate-limit";
 import { sanitizeText } from "@/lib/sanitize";
 import { sendSchoolAnnouncement } from "@/lib/whatsapp";
@@ -38,16 +42,8 @@ export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
 
-  const notices = await prisma.notice.findMany({
-    orderBy: { createdAt: "desc" },
-    include: {
-      publishedBy: {
-        select: { id: true, name: true, role: true },
-      },
-    },
-  });
-
-  return NextResponse.json({ notices });
+  const data = await convexQuery(convexInternal.dataAdmin.listAdminNotices, {});
+  return NextResponse.json({ notices: data.notices });
 }
 
 export async function POST(req: Request) {
@@ -93,89 +89,65 @@ export async function POST(req: Request) {
     }
   }
 
-  const notice = await prisma.notice.create({
-    data: {
-      title: cleanTitle,
-      content: cleanContent,
-      audience,
-      priority,
-      publishedByUserId: auth.user.id,
-      whatsappBroadcast,
-    },
-    include: {
-      publishedBy: {
-        select: { id: true, name: true, role: true },
-      },
-    },
-  });
-
-  let broadcastCount = 0;
-
-  if (whatsappBroadcast) {
-    const env = getEnv();
-    const settings = await prisma.schoolSettings.findUnique({
-      where: { id: "default" },
-    });
-    const schoolName = settings?.schoolName ?? env.SCHOOL_NAME;
-
-    const recipients = new Map<string, string>();
-
-    if (
-      audience === NOTICE_AUDIENCES.ALL ||
-      audience === NOTICE_AUDIENCES.PARENTS
-    ) {
-      const activeStudents = await prisma.student.findMany({
-        where: { status: STUDENT_STATUSES.ACTIVE },
-        select: { parentWhatsapp: true, parentName: true },
-      });
-      for (const s of activeStudents) {
-        if (s.parentWhatsapp && !recipients.has(s.parentWhatsapp)) {
-          recipients.set(s.parentWhatsapp, s.parentName);
-        }
-      }
-    }
-
-    if (
-      audience === NOTICE_AUDIENCES.ALL ||
-      audience === NOTICE_AUDIENCES.TEACHERS
-    ) {
-      const activeTeachers = await prisma.user.findMany({
-        where: { role: ROLES.TEACHER, isActive: true },
-        select: { phone: true, name: true },
-      });
-      for (const t of activeTeachers) {
-        if (t.phone && !recipients.has(t.phone)) {
-          recipients.set(t.phone, t.name);
-        }
-      }
-    }
-
-    for (const [phone, recipientName] of recipients.entries()) {
-      await sendSchoolAnnouncement({
-        recipientPhone: phone,
-        recipientName,
+  try {
+    const res = await convexMutation(
+      convexInternal.dataAdmin.createNoticeWithRecipients,
+      {
+        actorUserId: auth.user.id,
         title: cleanTitle,
         content: cleanContent,
-        schoolName,
-        noticeId: notice.id,
-      });
-      broadcastCount += 1;
-    }
-
-    await recordAuditLog({
-      actorUserId: auth.user.id,
-      actorRole: auth.user.role,
-      action: AUDIT_ACTIONS.WHATSAPP_BROADCAST,
-      targetEntity: "Notice",
-      targetId: notice.id,
-      details: {
         audience,
         priority,
+        whatsappBroadcast,
+      }
+    );
+
+    const schoolName = res.schoolName || getEnv().SCHOOL_NAME;
+    let broadcastCount = 0;
+
+    if (whatsappBroadcast && res.recipients.length > 0) {
+      for (const recipient of res.recipients) {
+        await sendSchoolAnnouncement({
+          recipientPhone: recipient.phone,
+          recipientName: recipient.name,
+          title: cleanTitle,
+          content: cleanContent,
+          schoolName,
+          noticeId: res.notice.id,
+        });
+        broadcastCount += 1;
+      }
+
+      await recordAuditLog({
+        actorUserId: auth.user.id,
+        actorRole: auth.user.role,
+        action: AUDIT_ACTIONS.WHATSAPP_BROADCAST,
+        targetEntity: "Notice",
+        targetId: res.notice.id,
+        details: {
+          audience,
+          priority,
+          broadcastCount,
+        },
+        req,
+      });
+    }
+
+    return NextResponse.json(
+      {
+        notice: {
+          ...res.notice,
+          publishedBy: { id: auth.user.id, name: auth.user.name, role: auth.user.role },
+        },
         broadcastCount,
       },
-      req,
-    });
+      { status: 201 }
+    );
+  } catch (err) {
+    const mapped = mapConvexError(err);
+    return NextResponse.json(
+      { error: mapped.message },
+      { status: mapped.status }
+    );
   }
-
-  return NextResponse.json({ notice, broadcastCount }, { status: 201 });
 }

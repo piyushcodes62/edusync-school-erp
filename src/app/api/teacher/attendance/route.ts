@@ -5,14 +5,16 @@ import { requireAuth } from "@/lib/auth";
 import {
   ATTENDANCE_STATUSES,
   AUDIT_ACTIONS,
-  LEAVE_STATUSES,
   ROLES,
-  STUDENT_STATUSES,
 } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
-import { getSchoolTodayIsoDate } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
-import { prisma, withSqliteRetry } from "@/lib/prisma";
 import {
   assertTeacherClassAccess,
   authorizationErrorResponse,
@@ -22,14 +24,7 @@ import { sanitizeText } from "@/lib/sanitize";
 import { idParamSchema, isoDateSchema } from "@/lib/validators";
 import { sendAttendanceUpdate } from "@/lib/whatsapp";
 
-const getAttendanceQuerySchema = z
-  .object({
-    classId: idParamSchema,
-    date: isoDateSchema.optional(),
-  })
-  .strict();
-
-const attendanceRecordItemSchema = z
+const saveAttendanceRecordSchema = z
   .object({
     studentId: idParamSchema,
     status: z.enum([
@@ -38,7 +33,7 @@ const attendanceRecordItemSchema = z
       ATTENDANCE_STATUSES.LATE,
       ATTENDANCE_STATUSES.ON_LEAVE,
     ]),
-    remarks: z.string().trim().max(300).optional().nullable(),
+    remarks: z.string().trim().max(500).optional().nullable(),
   })
   .strict();
 
@@ -46,8 +41,8 @@ const saveAttendanceBodySchema = z
   .object({
     classId: idParamSchema,
     date: isoDateSchema,
-    notifyParents: z.boolean().default(false),
-    records: z.array(attendanceRecordItemSchema).min(1).max(200),
+    notifyParents: z.boolean().default(true),
+    records: z.array(saveAttendanceRecordSchema).min(1).max(200),
   })
   .strict();
 
@@ -57,95 +52,37 @@ export async function GET(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const parsed = getAttendanceQuerySchema.safeParse({
-      classId: url.searchParams.get("classId") ?? "",
-      date: url.searchParams.get("date") || undefined,
-    });
-    if (!parsed.success) {
+    const classId = url.searchParams.get("classId") ?? "";
+    const date = url.searchParams.get("date") ?? "";
+
+    const parsedClass = idParamSchema.safeParse(classId);
+    if (parsedClass.success) {
+      await assertTeacherClassAccess(auth.user.id, parsedClass.data);
+    }
+
+    const parsedDate = isoDateSchema.safeParse(date);
+    if (!parsedClass.success || !parsedDate.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Invalid query parameters" },
+        { error: "Valid classId and date (YYYY-MM-DD) are required" },
         { status: 400 }
       );
     }
 
-    const { classId } = parsed.data;
-    const date = parsed.data.date ?? getSchoolTodayIsoDate();
-
-    await assertTeacherClassAccess(auth.user.id, classId);
-
-    const [students, existingRecords, approvedLeaves] = await Promise.all([
-      prisma.student.findMany({
-        where: { classId, status: STUDENT_STATUSES.ACTIVE },
-        orderBy: { schoolId: "asc" },
-        select: {
-          id: true,
-          schoolId: true,
-          name: true,
-          parentName: true,
-          parentWhatsapp: true,
-        },
-      }),
-      prisma.attendanceRecord.findMany({
-        where: { classId, date },
-      }),
-      prisma.leaveApplication.findMany({
-        where: {
-          classId,
-          status: LEAVE_STATUSES.APPROVED,
-          startDate: { lte: date },
-          endDate: { gte: date },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
-
-    const recordByStudent = new Map(
-      existingRecords.map((r) => [r.studentId, r])
-    );
-    const leaveByStudent = new Map<string, (typeof approvedLeaves)[number]>();
-    for (const leave of approvedLeaves) {
-      if (!leaveByStudent.has(leave.studentId)) {
-        leaveByStudent.set(leave.studentId, leave);
-      }
-    }
-
-    const rows = students.map((student) => {
-      const existing = recordByStudent.get(student.id);
-      const approvedLeave = leaveByStudent.get(student.id);
-      const status = existing
-        ? existing.status
-        : approvedLeave
-        ? ATTENDANCE_STATUSES.ON_LEAVE
-        : null;
-
-      return {
-        studentId: student.id,
-        schoolId: student.schoolId,
-        studentName: student.name,
-        parentName: student.parentName,
-        parentWhatsapp: student.parentWhatsapp,
-        status,
-        remarks: existing?.remarks ?? (approvedLeave ? `Approved leave: ${approvedLeave.reason}` : null),
-        marked: Boolean(existing),
-        notifiedAt: existing?.notifiedAt ?? null,
-        approvedLeave: Boolean(approvedLeave),
-        leaveReason: approvedLeave?.reason ?? null,
-      };
+    const data = await convexQuery(convexInternal.dataTeacher.getAttendanceGrid, {
+      teacherId: auth.user.id,
+      classId: parsedClass.data,
+      date: parsedDate.data,
     });
 
-    return NextResponse.json({
-      classId,
-      date,
-      students: rows,
-    });
+    return NextResponse.json(data);
   } catch (err) {
     if (isAuthorizationError(err)) {
       return authorizationErrorResponse(err);
     }
-    console.error("GET /api/teacher/attendance error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load attendance" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -168,12 +105,7 @@ export async function POST(req: Request) {
     }
 
     const { classId, date, notifyParents, records } = parsed.data;
-
-    await assertTeacherClassAccess(auth.user.id, classId);
-
-    const uniqueStudentIds = Array.from(
-      new Set(records.map((r) => r.studentId))
-    );
+    const uniqueStudentIds = Array.from(new Set(records.map((r) => r.studentId)));
     if (uniqueStudentIds.length !== records.length) {
       return NextResponse.json(
         { error: "Duplicate studentId entries in attendance records" },
@@ -181,67 +113,19 @@ export async function POST(req: Request) {
       );
     }
 
-    const students = await prisma.student.findMany({
-      where: { id: { in: uniqueStudentIds } },
-      select: {
-        id: true,
-        classId: true,
-        schoolId: true,
-        name: true,
-        parentName: true,
-        parentWhatsapp: true,
-        status: true,
-      },
-    });
-
-    const studentMap = new Map(students.map((s) => [s.id, s]));
-    for (const rec of records) {
-      const st = studentMap.get(rec.studentId);
-      if (!st) {
-        return NextResponse.json(
-          { error: `Invalid studentId: ${rec.studentId}` },
-          { status: 400 }
-        );
+    const outcome = await convexMutation(
+      convexInternal.dataTeacher.saveAttendanceBatchTx,
+      {
+        teacherId: auth.user.id,
+        classId,
+        date,
+        markNotified: notifyParents,
+        entries: records.map((r) => ({
+          studentId: r.studentId,
+          status: r.status,
+          remarks: r.remarks ? sanitizeText(r.remarks) : null,
+        })),
       }
-      if (st.classId !== classId) {
-        return NextResponse.json(
-          { error: "Forbidden: student does not belong to this class" },
-          { status: 403 }
-        );
-      }
-    }
-
-    const savedRecords = await withSqliteRetry(() =>
-      prisma.$transaction(async (tx) => {
-        const saved = [];
-        for (const rec of records) {
-          const cleanRemarks = rec.remarks ? sanitizeText(rec.remarks) : null;
-          const upserted = await tx.attendanceRecord.upsert({
-            where: {
-              studentId_date: {
-                studentId: rec.studentId,
-                date,
-              },
-            },
-            create: {
-              studentId: rec.studentId,
-              classId,
-              date,
-              status: rec.status,
-              markedByUserId: auth.user.id,
-              remarks: cleanRemarks,
-            },
-            update: {
-              classId,
-              status: rec.status,
-              markedByUserId: auth.user.id,
-              remarks: cleanRemarks,
-            },
-          });
-          saved.push(upserted);
-        }
-        return saved;
-      })
     );
 
     await recordAuditLog({
@@ -253,7 +137,7 @@ export async function POST(req: Request) {
       details: {
         classId,
         date,
-        count: savedRecords.length,
+        count: outcome.savedCount,
         notifyParents,
       },
       req,
@@ -263,37 +147,24 @@ export async function POST(req: Request) {
     let skippedOnLeaveCount = 0;
 
     if (notifyParents) {
-      const settings = await prisma.schoolSettings.findUnique({
-        where: { id: "default" },
-      });
-      const schoolName = settings?.schoolName ?? getEnv().SCHOOL_NAME;
-
-      for (const saved of savedRecords) {
-        if (saved.status === ATTENDANCE_STATUSES.ON_LEAVE) {
+      const schoolName = outcome.schoolName || getEnv().SCHOOL_NAME;
+      for (const item of outcome.notifications) {
+        if (item.status === ATTENDANCE_STATUSES.ON_LEAVE) {
           skippedOnLeaveCount += 1;
           continue;
         }
-        const st = studentMap.get(saved.studentId);
-        if (!st) continue;
-
         try {
           const log = await sendAttendanceUpdate({
-            parentWhatsapp: st.parentWhatsapp,
-            parentName: st.parentName,
-            studentName: st.name,
-            schoolId: st.schoolId,
+            parentWhatsapp: item.parentWhatsapp,
+            parentName: item.parentName,
+            studentName: item.studentName,
+            schoolId: item.schoolId,
             date,
-            status: saved.status,
+            status: item.status,
             schoolName,
-            studentId: st.id,
+            studentId: item.studentId,
           });
-          if (log) {
-            notifiedCount += 1;
-            await prisma.attendanceRecord.update({
-              where: { id: saved.id },
-              data: { notifiedAt: new Date() },
-            });
-          }
+          if (log) notifiedCount += 1;
         } catch (waErr) {
           console.error("Attendance WhatsApp notify failed:", waErr);
         }
@@ -302,19 +173,16 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      savedCount: savedRecords.length,
+      savedCount: outcome.savedCount,
       notifiedCount,
       skippedOnLeaveCount,
-      records: savedRecords,
+      records: outcome.notifications,
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("POST /api/teacher/attendance error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to save attendance" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

@@ -2,7 +2,7 @@
 
 **Live Preview:** https://edusync-academy-portal.vercel.app
 
-EduSync is a full-stack, mobile-responsive School ERP built with Next.js (App Router), TypeScript (strict mode), Prisma ORM, and Tailwind CSS. It combines payment-gated online admissions with atomic School ID issuance, dynamic NPCI-compliant UPI QR fee collection, dual-mode WhatsApp parent automation, instant public result lookup, role-based portals, study modules, and server-graded timed MCQ exams.
+EduSync is a full-stack, mobile-responsive School ERP built with Next.js 15 (App Router), React 19, TypeScript (strict mode), **Convex** (`convex/`), and Tailwind CSS. It combines payment-gated online admissions with atomic School ID issuance, dynamic NPCI-compliant UPI QR fee collection, dual-mode WhatsApp parent automation, instant public result lookup, role-based portals, study modules, and server-graded timed MCQ exams.
 
 ---
 
@@ -12,15 +12,15 @@ EduSync is a full-stack, mobile-responsive School ERP built with Next.js (App Ro
 - Public admission form with private document upload (birth certificate & student photo, validated by MIME + magic bytes, max 5 MB).
 - Creates a `PENDING_PAYMENT` application and renders an NPCI UPI QR checkout screen (`upi://pay?...`).
 - Supports Razorpay/Cashfree HMAC-SHA256 webhooks, Manual UTR submission with Admin verification, and an environment-gated Demo Payment simulator.
-- **Atomic Settlement (`prisma.$transaction`)**: Generates a sequential School ID (`SCH-<YEAR>-<4-DIGIT-SEQ>`), provisions Parent/Student credentials with forced first-login password change, confirms the application, generates downloadable PDF Admission Receipt & Digital Student ID Card, and dispatches a WhatsApp welcome message.
+- **Atomic Settlement (`convex/dataAdmissionsPayments.ts`)**: Generates a sequential School ID (`SCH-<YEAR>-<4-DIGIT-SEQ>`), provisions Parent/Student credentials with forced first-login password change, confirms the application, generates downloadable PDF Admission Receipt & Digital Student ID Card, and dispatches a WhatsApp welcome message.
 
 ### 2. Instant Public Result Lookup (`/results`)
 - Clean lookup by Student School ID (e.g., `SCH-2026-0001`) showing subject-wise marks, grades, percentage, pass/fail status, remarks, and downloadable Printable Marksheet PDF.
-- Includes an Admin privacy toggle (`requireDobForResults`) to optionally enforce School ID + Date of Birth verification.
-- Protected by IP-based rate limiting and omits sensitive PII (address, phone, fee dues).
+- Includes an Admin privacy toggle (`requireDobForResults`) to optionally enforce School ID + Date of Birth verification (submitted via `POST`, never in URL query strings).
+- Protected by Upstash distributed rate limiting and omits sensitive PII (address, phone, fee dues).
 
 ### 3. WhatsApp Automation & Month-End Fee Dispatch
-- **Dual-Mode Service (`src/lib/whatsapp.ts`)**: Uses Meta WhatsApp Cloud API utility templates when `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` are set, and defaults to a persisted **WhatsApp Outbox Simulator** (`WhatsAppLog`) viewable in `/admin` when unset.
+- **Dual-Mode Service (`src/lib/whatsapp.ts`)**: Uses Meta WhatsApp Cloud API utility templates when `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` are set, and defaults to a persisted **WhatsApp Outbox Simulator** (`whatsAppLogs`) viewable in `/admin` when unset.
 - **Daily Attendance Alerts**: Sends personalized attendance updates (`PRESENT` / `ABSENT` / `LATE`) while respecting approved `ON_LEAVE` statuses.
 - **Month-End Fee Blast (`/api/cron/month-end-fees`)**: Protected via `CRON_SECRET` Bearer verification (`crypto.timingSafeEqual`) and scheduled in [vercel.json](./vercel.json) to scan unpaid fees and send itemized UPI QR fee notices.
 
@@ -34,10 +34,10 @@ EduSync is a full-stack, mobile-responsive School ERP built with Next.js (App Ro
 ## Security Architecture
 
 - **Authentication & Sessions**: `bcryptjs` (cost factor 12), HS256 JWT stored in `httpOnly`, `SameSite=Lax`, `Secure` (production) cookies (`src/lib/auth.ts`), forced temporary password change, 5-attempt failed login/password-change lockout (`423 Locked`), and purpose-scoped tokens (`admission_access`, `admission_receipt`).
-- **RBAC & IDOR Defense**: Server-side role checks and object-level ownership guards (`getOwnedStudentOrThrow`, `assertTeacherClassAccess`, `assertTeacherSubjectAccess` in `src/lib/rbac.ts`).
+- **RBAC & IDOR Defense**: Server-side role checks and object-level ownership guards (`getOwnedStudentOrThrow`, `assertTeacherClassAccess`, `assertTeacherSubjectAccess` in `src/lib/rbac.ts`), reinforced inside internal Convex queries and mutations.
 - **Payment & Webhook Integrity**: `crypto.timingSafeEqual` signature verification, idempotent transaction locks, strict server-derived fee amounts, and `NODE_ENV !== "production" || ENABLE_DEMO_PAYMENTS === "true"` gating on demo payments.
 - **Exam Anti-Cheat**: Strips `correctOption` and `explanation` from start payloads, grades exclusively server-side, enforces duration + 30s grace period, and tracks tab switches.
-- **Input, Upload, CSRF & Headers**: Strict `.strict()` Zod schemas, Prisma parameterized queries, YouTube hostname allowlist (`src/lib/sanitize.ts`), `Origin`/`Referer`/`Sec-Fetch-Site` CSRF validation (`src/lib/csrf.ts`), magic-byte upload checks stored outside `public/`, `x-vercel-forwarded-for`-aware sliding-window rate limiting (`src/lib/rate-limit.ts`), security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP`) in [next.config.ts](./next.config.ts), and append-only `AuditLog`.
+- **Input, Upload, CSRF & Headers**: Strict `.strict()` Zod schemas, typed Convex queries/indexes (`convex/schema.ts`), YouTube hostname allowlist (`src/lib/sanitize.ts`), `Origin`/`Referer`/`Sec-Fetch-Site` CSRF validation (`src/lib/csrf.ts`), magic-byte upload checks stored in private Vercel Blob in production (or private local directory outside `public/` in dev), trusted proxy IP + Upstash Redis fail-closed rate limiting (`src/lib/rate-limit.ts`), nonce-based CSP and security headers in [src/middleware.ts](./src/middleware.ts) and [next.config.ts](./next.config.ts), and append-only `auditLogs`.
 
 ---
 
@@ -45,9 +45,9 @@ EduSync is a full-stack, mobile-responsive School ERP built with Next.js (App Ro
 
 - **Framework**: Next.js 15 (App Router), React 19, TypeScript (strict mode)
 - **Styling & UI**: Tailwind CSS (`Roboto Condensed` white theme), Lucide Icons, Recharts
-- **Database & ORM**: Prisma ORM (SQLite `prisma/schema.prisma` locally, PostgreSQL `prisma/schema.postgresql.prisma` on Vercel/Neon)
+- **Backend & Database**: Convex (`convex/schema.ts`, internal queries & mutations, real-time subscriptions) on Convex Free Plan
 - **Validation & Docs**: Zod, `pdf-lib`, `qrcode`, `jose`, `bcryptjs`
-- **Testing**: Vitest (API & security regression suite) & Playwright (end-to-end suite)
+- **Testing**: Vitest (API, schema & security regression suite) & Playwright (8 end-to-end workflows)
 
 ---
 
@@ -56,19 +56,19 @@ EduSync is a full-stack, mobile-responsive School ERP built with Next.js (App Ro
 ### 1. Install Dependencies & Configure Environment
 ```bash
 npm install
-cp .env.example .env
+cp .env.example .env.local
 ```
-Update `SESSION_SECRET` and `CRON_SECRET` in `.env` with 32+ character random strings. Local development defaults to SQLite (`DATABASE_URL="file:./dev.db"`).
+Set `SESSION_SECRET` and `CRON_SECRET` in `.env.local` with 32+ character random strings.
 
-### 2. Push Schema & Seed Local Development Demo Data
+### 2. Initialize Convex Dev Deployment & Seed Demo Data
 ```bash
-npx prisma db push
+npx convex dev --once
 npm run db:seed:dev
 npm run dev
 ```
 Open http://localhost:3000.
 
-> **Production Safety**: `prisma/seed.ts` refuses to run unless `EDUSYNC_DEV_SEED=true` is explicitly set in a non-production environment (`NODE_ENV !== "production"` and `VERCEL_ENV` unset). Never run destructive demo seeds against staging or production databases. In local development (`ENABLE_DEMO_PAYMENTS="true"`), sample quick-fill demo accounts are displayed directly on `/login` and disabled automatically in production.
+> **Production Safety**: `seedDev:wipeAndSeedFullDevDataset` and `scripts/seed-convex-dev.ts` refuse to execute when `VERCEL_ENV` is set, `NODE_ENV === "production"`, `CONVEX_CLOUD_ENV === "production"`, or `EDUSYNC_DEV_SEED !== "true"`. Never run destructive demo seeds against staging or production deployments. Demo quick-fill credentials on `/login` are restricted to local development (`ENABLE_DEMO_PAYMENTS="true"`).
 
 ---
 
@@ -81,7 +81,7 @@ npx tsc --noEmit
 # ESLint
 npm run lint
 
-# Vitest security & API integration suite
+# Vitest security, Convex schema & API integration suite
 npm test
 
 # Production build
@@ -97,51 +97,36 @@ npm run test:e2e
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | SQLite (`file:./dev.db`) locally or PostgreSQL URI in production |
+| `CONVEX_DEPLOYMENT` | Local Convex dev deployment identifier (managed by `npx convex dev`) |
+| `NEXT_PUBLIC_CONVEX_URL` | Convex deployment HTTPS URL (Dev locally, Prod on Vercel) |
+| `CONVEX_DEPLOY_KEY` | Server-only Convex deploy key used to execute internal functions and deploy schemas |
+| `CONVEX_JWT_ISSUER` | Canonical origin URL used for JWKS/JWT issuer verification |
 | `SESSION_SECRET` | 32+ char HS256 signing secret for session & admission tokens |
 | `CRON_SECRET` | 32+ char Bearer secret protecting `/api/cron/month-end-fees` |
 | `SCHOOL_NAME`, `SCHOOL_UPI_ID`, `SCHOOL_PAYEE_NAME` | School branding and NPCI UPI QR payee metadata |
 | `APP_URL` | Base canonical URL used for CSRF origin validation and portal links |
 | `ENABLE_DEMO_PAYMENTS` | Set `"true"` only for local dev/demo testing; strictly disabled in live production |
-| `EDUSYNC_DEV_SEED` | Explicit local opt-in (`"true"`) required before `prisma/seed.ts` will reset local demo data |
+| `EDUSYNC_DEV_SEED` | Explicit local opt-in (`"true"`) required before resetting local dev data |
 | `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD` | One-time credentials read by `npm run db:bootstrap:prod` if zero admin users exist |
 | `UPLOAD_STORAGE_DIR` | Local private upload path outside `public/` |
 | `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID` | Private Vercel Blob store credentials (required in production for file uploads) |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis REST credentials for distributed fail-closed rate limiting & revocation (required in production) |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis REST (or Vercel Marketplace `KV_REST_API_*`) credentials for distributed fail-closed rate limiting & revocation |
 | `RAZORPAY_WEBHOOK_SECRET`, `CASHFREE_WEBHOOK_SECRET` | Optional HMAC-SHA256 gateway webhook verification secrets |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_LANG` | Optional Meta WhatsApp Cloud API credentials (uses Outbox Simulator when blank) |
 
 ---
 
-## Vercel Deployment (Safe Non-Destructive Setup)
+## Production Deployment (Vercel + Convex Free Plan)
 
-The repository includes [vercel.json](./vercel.json) configured to generate the PostgreSQL Prisma Client (`prisma/schema.postgresql.prisma`) before `npm run build` and trigger `/api/cron/month-end-fees` via Vercel Cron.
+EduSync uses **Vercel** for the Next.js frontend/API routes and **Convex** (`prod`) for its managed database and server functions (designed for Convex Free Plan limits: 1M function calls/month, 0.5 GB storage, 1 GB bandwidth, S16 concurrency).
 
-1. Configure production environment variables in the Vercel Dashboard (`DATABASE_URL`, `SESSION_SECRET`, `CRON_SECRET`, `APP_URL`, `ENABLE_DEMO_PAYMENTS=false`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BLOB_READ_WRITE_TOKEN`).
-2. Push the PostgreSQL schema and initialize **only** school settings + an initial uniquely credentialed administrator (non-destructive; never wipes records or seeds demo accounts):
-
-```bash
-npm run db:push:postgres
-INITIAL_ADMIN_EMAIL="principal@yourschool.org" INITIAL_ADMIN_PASSWORD="<strong-unique-password>" npm run db:bootstrap:prod
-```
-
-
----
-
-## Convex Backend Migration & Free-Plan Setup
-
-EduSync includes a complete Convex backend (`convex/`) designed to start within **Convex Free Plan** limits (1M function calls/month, 0.5 GB database storage, 1 GB bandwidth/egress, S16 concurrency caps) alongside non-destructive backup and migration tooling:
-
-```bash
-# 1. Authenticate & initialize a development Convex deployment
-npx convex dev --once --configure=new
-
-# 2. Back up existing Prisma data before migrating
-npm run db:backup
-
-# 3. Migrate records idempotently from backup JSON or Prisma DB into Convex
-NEXT_PUBLIC_CONVEX_URL="<your-convex-url>" CONVEX_DEPLOY_KEY="<your-deploy-key>" npm run db:migrate:convex ./storage/backups/<backup-file>.json
-
-# 4. Provision initial production admin (non-destructive; never deletes rows)
-NEXT_PUBLIC_CONVEX_URL="<your-convex-url>" CONVEX_DEPLOY_KEY="<your-deploy-key>" INITIAL_ADMIN_EMAIL="principal@yourschool.org" INITIAL_ADMIN_PASSWORD="<strong-unique-password>" npm run convex:bootstrap:admin
-```
+1. Configure required production environment variables in Vercel (`NEXT_PUBLIC_CONVEX_URL`, `CONVEX_DEPLOY_KEY` for production, `CONVEX_JWT_ISSUER`, `SESSION_SECRET`, `CRON_SECRET`, `APP_URL`, `ENABLE_DEMO_PAYMENTS=false`, `UPSTASH_REDIS_REST_URL` / `KV_REST_API_URL`, `UPSTASH_REDIS_REST_TOKEN` / `KV_REST_API_TOKEN`, `BLOB_READ_WRITE_TOKEN`).
+2. Deploy Convex functions to Production:
+   ```bash
+   npx convex deploy --yes
+   ```
+3. Provision the initial Production administrator account once (idempotent & non-destructive; never touches existing rows or seeds demo users):
+   ```bash
+   INITIAL_ADMIN_EMAIL="principal@yourschool.org" INITIAL_ADMIN_PASSWORD="<strong-unique-password>" npm run db:bootstrap:prod
+   ```
+4. Deploy the Next.js frontend & API routes to Vercel (`git push origin main`).

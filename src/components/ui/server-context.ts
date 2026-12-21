@@ -1,6 +1,6 @@
 import { getSessionFromCookies } from "@/lib/auth";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import type { NavbarUser } from "./Navbar";
 
 export interface PublicSchoolContext {
@@ -14,11 +14,12 @@ export interface PublicSchoolContext {
 
 export async function getPublicSchoolContext(): Promise<PublicSchoolContext> {
   const env = getEnv();
-  const [settings, authUser] = await Promise.all([
-    prisma.schoolSettings.findUnique({ where: { id: "default" } }),
+  const [ctxData, authUser] = await Promise.all([
+    convexQuery(convexInternal.dataCore.getPublicContextData, {}),
     getSessionFromCookies(),
   ]);
 
+  const settings = ctxData.settings;
   return {
     schoolName: settings?.schoolName ?? env.SCHOOL_NAME,
     schoolCode: settings?.schoolCode ?? "SCH",

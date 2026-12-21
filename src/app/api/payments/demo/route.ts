@@ -13,6 +13,7 @@ import {
   ROLES,
 } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { isDemoPaymentsEnabled } from "@/lib/env";
 import {
   createAdmissionPaymentTransaction,
@@ -20,7 +21,6 @@ import {
   isPaymentError,
   settlePaymentTransaction,
 } from "@/lib/payments";
-import { prisma } from "@/lib/prisma";
 import {
   getClientIp,
   paymentLimiter,
@@ -114,29 +114,25 @@ export async function POST(req: Request) {
         );
       }
     } else {
-      const existingTx = await prisma.paymentTransaction.findUnique({
-        where: { id: resolvedTransactionId },
-        include: {
-          feeInvoice: {
-            include: {
-              student: { select: { parentUserId: true } },
-            },
-          },
-        },
-      });
+      const txInfo = await convexQuery(
+        convexInternal.dataAdmissionsPayments.getTransactionDetails,
+        { transactionId: resolvedTransactionId }
+      );
 
-      if (!existingTx) {
+      if (!txInfo) {
         return NextResponse.json(
           { error: "Payment transaction not found" },
           { status: 404 }
         );
       }
 
+      const existingTx = txInfo.transaction;
+
       if (existingTx.targetType === PAYMENT_TARGET_TYPES.FEE_INVOICE) {
         const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
         if (!auth.ok) return auth.response;
 
-        if (existingTx.feeInvoice?.student.parentUserId !== auth.user.id) {
+        if (txInfo.feeInvoice?.parentUserId !== auth.user.id) {
           return NextResponse.json(
             { error: "Forbidden: invoice access denied" },
             { status: 403 }

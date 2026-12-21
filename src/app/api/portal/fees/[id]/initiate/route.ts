@@ -2,14 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { PAYMENT_METHODS, ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { initiateFeeInvoicePayment, isPaymentError } from "@/lib/payments";
-import { prisma } from "@/lib/prisma";
-import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
 import { idParamSchema } from "@/lib/validators";
 
 const initiateBodySchema = z
@@ -61,27 +60,28 @@ export async function POST(
       bodyData = parsed.data;
     }
 
-    const student = await getOwnedStudentOrThrow(auth.user, bodyData.studentId);
-
-    const invoice = await prisma.feeInvoice.findUnique({
-      where: { id },
-      select: { id: true, studentId: true },
-    });
-    if (!invoice) {
-      return NextResponse.json(
-        { error: "Fee invoice not found" },
-        { status: 404 }
+    if (bodyData.studentId) {
+      const student = await convexQuery(
+        convexInternal.dataPortal.verifyOwnedStudent,
+        {
+          userId: auth.user.id,
+          studentId: bodyData.studentId,
+        }
       );
-    }
-    if (invoice.studentId !== student.id) {
-      return NextResponse.json(
-        { error: "Forbidden: invoice access denied" },
-        { status: 403 }
+      const feesData = await convexQuery(
+        convexInternal.dataPortal.getPortalFeesData,
+        { userId: auth.user.id, studentId: student.id }
       );
+      if (!feesData.invoices.some((i) => i.id === id)) {
+        return NextResponse.json(
+          { error: "Forbidden: invoice does not belong to selected student" },
+          { status: 403 }
+        );
+      }
     }
 
     const { transaction, upi } = await initiateFeeInvoicePayment({
-      feeInvoiceId: invoice.id,
+      feeInvoiceId: id,
       parentUserId: auth.user.id,
       method: bodyData.method,
     });
@@ -96,19 +96,13 @@ export async function POST(
       },
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
     if (isPaymentError(err)) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status }
-      );
+      return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    console.error("POST /api/portal/fees/[id]/initiate error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to initiate fee payment" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

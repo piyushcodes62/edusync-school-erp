@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 import {
-  assertTeacherClassAccess,
-  authorizationErrorResponse,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { sanitizeText } from "@/lib/sanitize";
 import { idParamSchema, timeSlotSchema } from "@/lib/validators";
 
@@ -31,45 +31,19 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const classId = url.searchParams.get("classId") || undefined;
 
-    if (classId) {
-      await assertTeacherClassAccess(auth.user.id, classId);
-    }
-
-    const assignments = await prisma.teacherAssignment.findMany({
-      where: {
+    const entries = await convexQuery(
+      convexInternal.dataTeacher.listTeacherTimetable,
+      {
         teacherId: auth.user.id,
-        ...(classId ? { classId } : {}),
-      },
-      select: { classId: true },
-    });
-
-    const assignedClassIds = Array.from(
-      new Set(assignments.map((a) => a.classId))
+        classId,
+      }
     );
-
-    if (assignedClassIds.length === 0) {
-      return NextResponse.json({ entries: [] });
-    }
-
-    const entries = await prisma.timetableEntry.findMany({
-      where: { classId: { in: assignedClassIds } },
-      include: {
-        schoolClass: { select: { id: true, displayName: true } },
-        subject: { select: { id: true, name: true, code: true } },
-        teacher: { select: { id: true, name: true } },
-      },
-      orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
-    });
-
     return NextResponse.json({ entries });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/teacher/timetable error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load timetable" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -99,49 +73,25 @@ export async function POST(req: Request) {
       );
     }
 
-    await assertTeacherClassAccess(auth.user.id, data.classId);
-
-    const subject = await prisma.subject.findUnique({
-      where: { id: data.subjectId },
-    });
-    if (!subject || subject.classId !== data.classId) {
-      return NextResponse.json(
-        { error: "Subject does not belong to the specified class" },
-        { status: 400 }
-      );
-    }
-
-    const assignedSubjectTeacher = await prisma.teacherAssignment.findFirst({
-      where: { classId: data.classId, subjectId: data.subjectId },
-      select: { teacherId: true },
-    });
-
-    const entry = await prisma.timetableEntry.create({
-      data: {
+    const entry = await convexMutation(
+      convexInternal.dataTeacher.createTeacherTimetableEntry,
+      {
+        teacherId: auth.user.id,
         classId: data.classId,
         subjectId: data.subjectId,
-        teacherId: assignedSubjectTeacher?.teacherId ?? auth.user.id,
         dayOfWeek: data.dayOfWeek,
         startTime: data.startTime,
         endTime: data.endTime,
-        room: data.room ? sanitizeText(data.room) : null,
-      },
-      include: {
-        schoolClass: { select: { id: true, displayName: true } },
-        subject: { select: { id: true, name: true, code: true } },
-        teacher: { select: { id: true, name: true } },
-      },
-    });
+        room: data.room ? sanitizeText(data.room) : undefined,
+      }
+    );
 
     return NextResponse.json({ entry }, { status: 201 });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("POST /api/teacher/timetable error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to create timetable entry" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

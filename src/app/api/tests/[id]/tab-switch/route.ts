@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
-import { QUIZ_ATTEMPT_STATUSES, ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
+import { ROLES } from "@/lib/constants";
 import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { idParamSchema } from "@/lib/validators";
 
 const tabSwitchBodySchema = z
@@ -39,70 +38,25 @@ export async function POST(
       );
     }
 
-    const student = await getOwnedStudentOrThrow(
-      auth.user,
-      parsed.data.studentId
+    const res = await convexMutation(
+      convexInternal.dataPortal.recordPortalTabSwitchTx,
+      {
+        userId: auth.user.id,
+        testId,
+        attemptId: parsed.data.attemptId,
+        studentId: parsed.data.studentId,
+      }
     );
-
-    const attempt = await prisma.quizAttempt.findUnique({
-      where: { id: parsed.data.attemptId },
-    });
-
-    if (!attempt || attempt.testId !== testId) {
-      return NextResponse.json(
-        { error: "Test attempt not found" },
-        { status: 404 }
-      );
-    }
-
-    if (attempt.studentId !== student.id) {
-      return NextResponse.json(
-        { error: "Forbidden: attempt access denied" },
-        { status: 403 }
-      );
-    }
-
-    if (attempt.status !== QUIZ_ATTEMPT_STATUSES.IN_PROGRESS) {
-      return NextResponse.json(
-        { error: "Attempt has already been submitted" },
-        { status: 409 }
-      );
-    }
-
-    const updated = await prisma.quizAttempt.updateMany({
-      where: {
-        id: attempt.id,
-        status: QUIZ_ATTEMPT_STATUSES.IN_PROGRESS,
-      },
-      data: {
-        tabSwitchCount: { increment: 1 },
-      },
-    });
-
-    if (updated.count === 0) {
-      return NextResponse.json(
-        { error: "Attempt has already been submitted" },
-        { status: 409 }
-      );
-    }
-
-    const fresh = await prisma.quizAttempt.findUnique({
-      where: { id: attempt.id },
-      select: { tabSwitchCount: true },
-    });
 
     return NextResponse.json({
       ok: true,
-      tabSwitchCount: fresh?.tabSwitchCount ?? attempt.tabSwitchCount + 1,
+      tabSwitchCount: res.tabSwitchCount,
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("POST /api/tests/[id]/tab-switch error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to record tab switch" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

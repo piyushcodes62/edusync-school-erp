@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
-import { AUDIT_ACTIONS, LEAVE_STATUSES, ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
+import { LEAVE_STATUSES, ROLES } from "@/lib/constants";
 import {
-  assertTeacherClassAccess,
-  authorizationErrorResponse,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { sanitizeText } from "@/lib/sanitize";
 
 const reviewLeaveSchema = z
@@ -40,72 +38,26 @@ export async function POST(
       );
     }
 
-    const leave = await prisma.leaveApplication.findUnique({ where: { id } });
-    if (!leave) {
-      return NextResponse.json(
-        { error: "Leave application not found" },
-        { status: 404 }
-      );
-    }
-
-    await assertTeacherClassAccess(auth.user.id, leave.classId);
-
-    if (leave.status !== LEAVE_STATUSES.PENDING) {
-      return NextResponse.json(
-        { error: "Leave application has already been reviewed" },
-        { status: 409 }
-      );
-    }
-
     const cleanRemarks = parsed.data.remarks
       ? sanitizeText(parsed.data.remarks)
-      : null;
+      : undefined;
 
-    const updated = await prisma.leaveApplication.update({
-      where: { id: leave.id },
-      data: {
-        status: parsed.data.decision,
-        reviewedByUserId: auth.user.id,
-        reviewRemarks: cleanRemarks,
-        reviewedAt: new Date(),
-      },
-      include: {
-        student: {
-          select: {
-            id: true,
-            schoolId: true,
-            name: true,
-          },
-        },
-        schoolClass: {
-          select: { id: true, displayName: true },
-        },
-      },
-    });
-
-    await recordAuditLog({
-      actorUserId: auth.user.id,
-      actorRole: auth.user.role,
-      action: AUDIT_ACTIONS.LEAVE_REVIEWED,
-      targetEntity: "LeaveApplication",
-      targetId: updated.id,
-      details: {
-        studentId: updated.studentId,
-        classId: updated.classId,
+    const leave = await convexMutation(
+      convexInternal.dataTeacher.reviewTeacherLeave,
+      {
+        teacherId: auth.user.id,
+        leaveId: id,
         decision: parsed.data.decision,
-      },
-      req,
-    });
+        reviewRemarks: cleanRemarks,
+      }
+    );
 
-    return NextResponse.json({ leave: updated });
+    return NextResponse.json({ leave });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("POST /api/teacher/leaves/[id]/review error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to review leave application" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

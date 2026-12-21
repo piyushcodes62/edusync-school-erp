@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma, withSqliteRetry } from "@/lib/prisma";
 import {
-  assertTeacherSubjectAccess,
-  authorizationErrorResponse,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import { sanitizeText } from "@/lib/sanitize";
 import { nonEmptyStringSchema } from "@/lib/validators";
 
@@ -37,18 +37,6 @@ const updateTestSchema = z
   })
   .strict();
 
-function parseOptionsJson(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed.map((x) => String(x));
-    }
-  } catch {
-    // ignore malformed json
-  }
-  return [];
-}
-
 export async function GET(
   req: Request,
   context: { params: Promise<{ id: string }> }
@@ -58,46 +46,21 @@ export async function GET(
 
   try {
     const { id } = await context.params;
-    const test = await prisma.quizTest.findUnique({
-      where: { id },
-      include: {
-        schoolClass: { select: { id: true, displayName: true } },
-        subject: { select: { id: true, name: true, code: true } },
-        questions: { orderBy: { sortOrder: "asc" } },
-        _count: { select: { attempts: true } },
-      },
-    });
+    const test = await convexQuery(
+      convexInternal.dataTeacher.getTeacherTestById,
+      { teacherId: auth.user.id, testId: id }
+    );
 
     if (!test) {
       return NextResponse.json({ error: "Test not found" }, { status: 404 });
     }
 
-    await assertTeacherSubjectAccess(auth.user.id, test.classId, test.subjectId);
-
-    return NextResponse.json({
-      test: {
-        ...test,
-        attemptCount: test._count.attempts,
-        questions: test.questions.map((q) => ({
-          id: q.id,
-          testId: q.testId,
-          prompt: q.prompt,
-          options: parseOptionsJson(q.optionsJson),
-          correctOption: q.correctOption,
-          explanation: q.explanation,
-          marks: q.marks,
-          sortOrder: q.sortOrder,
-        })),
-      },
-    });
+    return NextResponse.json({ test });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/teacher/tests/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load test" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -114,21 +77,6 @@ export async function PATCH(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.quizTest.findUnique({
-      where: { id },
-      include: { _count: { select: { attempts: true } } },
-    });
-
-    if (!existing) {
-      return NextResponse.json({ error: "Test not found" }, { status: 404 });
-    }
-
-    await assertTeacherSubjectAccess(
-      auth.user.id,
-      existing.classId,
-      existing.subjectId
-    );
-
     const rawBody: unknown = await req.json().catch(() => null);
     const parsed = updateTestSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -139,96 +87,39 @@ export async function PATCH(
     }
 
     const data = parsed.data;
-    if (data.questions && existing._count.attempts > 0) {
-      return NextResponse.json(
-        {
-          error:
-            "Cannot modify questions after students have started or submitted attempts",
-        },
-        { status: 409 }
-      );
-    }
-
-    const updatedTest = await withSqliteRetry(() =>
-      prisma.$transaction(async (tx) => {
-        if (data.questions) {
-          await tx.quizQuestion.deleteMany({ where: { testId: existing.id } });
-        }
-
-        return tx.quizTest.update({
-          where: { id: existing.id },
-          data: {
-            ...(data.title !== undefined
-              ? { title: sanitizeText(data.title) }
-              : {}),
-            ...(data.description !== undefined
-              ? {
-                  description: data.description
-                    ? sanitizeText(data.description)
-                    : null,
-                }
-              : {}),
-            ...(data.durationMinutes !== undefined
-              ? { durationMinutes: data.durationMinutes }
-              : {}),
-            ...(data.passingScorePct !== undefined
-              ? { passingScorePct: data.passingScorePct }
-              : {}),
-            ...(data.maxAttempts !== undefined
-              ? { maxAttempts: data.maxAttempts }
-              : {}),
-            ...(data.isPublished !== undefined
-              ? { isPublished: data.isPublished }
-              : {}),
-            ...(data.questions
-              ? {
-                  questions: {
-                    create: data.questions.map((q, idx) => ({
-                      prompt: sanitizeText(q.prompt),
-                      optionsJson: JSON.stringify(
-                        q.options.map((opt) => sanitizeText(opt))
-                      ),
-                      correctOption: q.correctOption,
-                      explanation: sanitizeText(q.explanation),
-                      marks: q.marks,
-                      sortOrder: q.sortOrder ?? idx + 1,
-                    })),
-                  },
-                }
-              : {}),
-          },
-          include: {
-            schoolClass: { select: { id: true, displayName: true } },
-            subject: { select: { id: true, name: true, code: true } },
-            questions: { orderBy: { sortOrder: "asc" } },
-          },
-        });
-      })
+    const updatedTest = await convexMutation(
+      convexInternal.dataTeacher.updateTeacherTest,
+      {
+        teacherId: auth.user.id,
+        testId: id,
+        title: data.title !== undefined ? sanitizeText(data.title) : undefined,
+        description:
+          data.description === undefined
+            ? undefined
+            : data.description
+            ? sanitizeText(data.description)
+            : null,
+        durationMinutes: data.durationMinutes,
+        passingScorePct: data.passingScorePct,
+        maxAttempts: data.maxAttempts,
+        isPublished: data.isPublished,
+        questions: data.questions?.map((q, idx) => ({
+          prompt: sanitizeText(q.prompt),
+          options: q.options.map((opt) => sanitizeText(opt)),
+          correctOption: q.correctOption,
+          explanation: sanitizeText(q.explanation),
+          marks: q.marks,
+          sortOrder: q.sortOrder ?? idx + 1,
+        })),
+      }
     );
 
-    return NextResponse.json({
-      test: {
-        ...updatedTest,
-        questions: updatedTest.questions.map((q) => ({
-          id: q.id,
-          testId: q.testId,
-          prompt: q.prompt,
-          options: parseOptionsJson(q.optionsJson),
-          correctOption: q.correctOption,
-          explanation: q.explanation,
-          marks: q.marks,
-          sortOrder: q.sortOrder,
-        })),
-      },
-    });
+    return NextResponse.json({ test: updatedTest });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("PATCH /api/teacher/tests/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to update test" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -245,27 +136,16 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.quizTest.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Test not found" }, { status: 404 });
-    }
-
-    await assertTeacherSubjectAccess(
-      auth.user.id,
-      existing.classId,
-      existing.subjectId
-    );
-
-    await prisma.quizTest.delete({ where: { id: existing.id } });
+    await convexMutation(convexInternal.dataTeacher.deleteTeacherTest, {
+      teacherId: auth.user.id,
+      testId: id,
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("DELETE /api/teacher/tests/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to delete test" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

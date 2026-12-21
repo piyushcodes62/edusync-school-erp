@@ -7,13 +7,12 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import {
-  AUDIT_ACTIONS,
   LOCKOUT_DURATION_MS,
   MAX_FAILED_LOGIN_ATTEMPTS,
 } from "@/lib/constants";
+import { convexInternal, convexMutation, convexQuery } from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { isProductionDeployment } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { isDemoSeedEmail } from "@/lib/seed-safety";
 import {
   getClientIp,
@@ -59,30 +58,24 @@ export async function POST(req: Request) {
 
   const { identifier, password } = parsed.data;
   const now = new Date();
+  const ipAddress = getClientIp(req);
+  const userAgent = req.headers.get("user-agent")?.slice(0, 512) ?? undefined;
 
-  let user = null;
-  if (identifier.includes("@")) {
-    const normalizedEmail = identifier.toLowerCase().trim();
-    user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-  } else {
-    const normalizedSchoolId = identifier.toUpperCase().trim();
-    const student = await prisma.student.findUnique({
-      where: { schoolId: normalizedSchoolId },
-      include: { parentUser: true },
-    });
-    user = student?.parentUser ?? null;
-  }
+  const user = await convexQuery(convexInternal.dataCore.findLoginUser, {
+    identifier,
+  });
 
   if (!user) {
     // Run dummy bcrypt comparison to prevent username enumeration timing attacks
     await verifyPassword(password, DUMMY_BCRYPT_HASH);
-    await recordAuditLog({
-      action: AUDIT_ACTIONS.AUTH_FAILURE,
-      targetEntity: "User",
-      details: { identifier, reason: "USER_NOT_FOUND" },
-      req,
+    await convexMutation(convexInternal.dataCore.recordLoginAttemptRecord, {
+      identifier,
+      success: false,
+      reason: "USER_NOT_FOUND",
+      maxAttempts: MAX_FAILED_LOGIN_ATTEMPTS,
+      lockoutDurationMs: LOCKOUT_DURATION_MS,
+      ipAddress,
+      userAgent,
     });
     return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
@@ -92,7 +85,7 @@ export async function POST(req: Request) {
     await recordAuditLog({
       actorUserId: user.id,
       actorRole: user.role,
-      action: AUDIT_ACTIONS.AUTH_FAILURE,
+      action: "AUTH_FAILURE",
       targetEntity: "User",
       targetId: user.id,
       details: { reason: "DEMO_ACCOUNT_BLOCKED_IN_PRODUCTION" },
@@ -106,7 +99,7 @@ export async function POST(req: Request) {
     await recordAuditLog({
       actorUserId: user.id,
       actorRole: user.role,
-      action: AUDIT_ACTIONS.AUTH_FAILURE,
+      action: "AUTH_FAILURE",
       targetEntity: "User",
       targetId: user.id,
       details: { reason: "ACCOUNT_DEACTIVATED" },
@@ -115,17 +108,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
 
-  if (user.lockedUntil && user.lockedUntil > now) {
+  const lockedUntil = user.lockedUntil ? new Date(user.lockedUntil) : null;
+  if (lockedUntil && lockedUntil > now) {
     await verifyPassword(password, DUMMY_BCRYPT_HASH);
     await recordAuditLog({
       actorUserId: user.id,
       actorRole: user.role,
-      action: AUDIT_ACTIONS.AUTH_FAILURE,
+      action: "AUTH_FAILURE",
       targetEntity: "User",
       targetId: user.id,
       details: {
         reason: "ACCOUNT_LOCKED",
-        lockedUntil: user.lockedUntil.toISOString(),
+        lockedUntil: lockedUntil.toISOString(),
       },
       req,
     });
@@ -134,57 +128,33 @@ export async function POST(req: Request) {
 
   const passwordValid = await verifyPassword(password, user.passwordHash);
   if (!passwordValid) {
-    const nextAttempts = user.failedLoginAttempts + 1;
-    const shouldLock = nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
-    const lockedUntil = shouldLock
-      ? new Date(now.getTime() + LOCKOUT_DURATION_MS)
-      : null;
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        failedLoginAttempts: nextAttempts,
-        lockedUntil,
-      },
-    });
-
-    await recordAuditLog({
-      actorUserId: user.id,
-      actorRole: user.role,
-      action: shouldLock ? AUDIT_ACTIONS.AUTH_LOCKOUT : AUDIT_ACTIONS.AUTH_FAILURE,
-      targetEntity: "User",
-      targetId: user.id,
-      details: {
-        failedLoginAttempts: nextAttempts,
-        lockedUntil: lockedUntil?.toISOString() ?? null,
-      },
-      req,
+    await convexMutation(convexInternal.dataCore.recordLoginAttemptRecord, {
+      userId: user.id,
+      identifier,
+      success: false,
+      reason: "INVALID_PASSWORD",
+      maxAttempts: MAX_FAILED_LOGIN_ATTEMPTS,
+      lockoutDurationMs: LOCKOUT_DURATION_MS,
+      ipAddress,
+      userAgent,
     });
 
     return NextResponse.json({ error: UNIFORM_LOGIN_ERROR }, { status: 401 });
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      lastLoginAt: now,
-    },
+  await convexMutation(convexInternal.dataCore.recordLoginAttemptRecord, {
+    userId: user.id,
+    identifier,
+    success: true,
+    maxAttempts: MAX_FAILED_LOGIN_ATTEMPTS,
+    lockoutDurationMs: LOCKOUT_DURATION_MS,
+    ipAddress,
+    userAgent,
   });
 
   const token = await createSessionToken({
     sub: user.id,
     role: user.role as "ADMIN" | "TEACHER" | "PARENT_STUDENT",
-  });
-
-  await recordAuditLog({
-    actorUserId: user.id,
-    actorRole: user.role,
-    action: AUDIT_ACTIONS.AUTH_SUCCESS,
-    targetEntity: "User",
-    targetId: user.id,
-    req,
   });
 
   const res = NextResponse.json({

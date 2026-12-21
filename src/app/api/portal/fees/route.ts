@@ -1,34 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { INVOICE_STATUSES, ROLES } from "@/lib/constants";
-import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { getEnv } from "@/lib/env";
 import { buildUpiPaymentData } from "@/lib/upi";
-
-function parseBreakdownJson(
-  raw: string
-): Array<{ label: string; amountInr: number }> {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (x): x is { label: string; amountInr: number } =>
-          Boolean(x) &&
-          typeof x === "object" &&
-          typeof (x as { label?: unknown }).label === "string" &&
-          typeof (x as { amountInr?: unknown }).amountInr === "number"
-      );
-    }
-  } catch {
-    // ignore malformed json
-  }
-  return [];
-}
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
@@ -37,40 +16,18 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const studentId = url.searchParams.get("studentId") || undefined;
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
 
-    const [settings, invoices] = await Promise.all([
-      prisma.schoolSettings.findUnique({ where: { id: "default" } }),
-      prisma.feeInvoice.findMany({
-        where: { studentId: student.id },
-        include: {
-          transactions: {
-            orderBy: { createdAt: "desc" },
-            take: 5,
-            select: {
-              id: true,
-              amountInr: true,
-              method: true,
-              status: true,
-              utrNumber: true,
-              gatewayPaymentId: true,
-              proofFileId: true,
-              rejectionReason: true,
-              verifiedAt: true,
-              createdAt: true,
-            },
-          },
-        },
-        orderBy: [{ billingMonth: "desc" }, { createdAt: "desc" }],
-      }),
-    ]);
+    const data = await convexQuery(convexInternal.dataPortal.getPortalFeesData, {
+      userId: auth.user.id,
+      studentId,
+    });
 
     const env = getEnv();
-    const upiId = settings?.upiId ?? env.SCHOOL_UPI_ID;
-    const payeeName = settings?.payeeName ?? env.SCHOOL_PAYEE_NAME;
+    const upiId = data.settings?.upiId ?? env.SCHOOL_UPI_ID;
+    const payeeName = data.settings?.payeeName ?? env.SCHOOL_PAYEE_NAME;
 
     const enrichedInvoices = await Promise.all(
-      invoices.map(async (inv) => {
+      data.invoices.map(async (inv) => {
         let upi: {
           upiUri: string;
           upiDeepLink: string;
@@ -98,10 +55,10 @@ export async function GET(req: Request) {
         return {
           id: inv.id,
           invoiceRef: inv.invoiceRef,
-          studentId: inv.studentId,
+          studentId: data.student.id,
           billingMonth: inv.billingMonth,
           title: inv.title,
-          breakdown: parseBreakdownJson(inv.breakdownJson),
+          breakdown: inv.breakdownItems,
           baseAmountInr: inv.baseAmountInr,
           lateFeeInr: inv.lateFeeInr,
           totalAmountInr: inv.totalAmountInr,
@@ -116,12 +73,7 @@ export async function GET(req: Request) {
     );
 
     return NextResponse.json({
-      student: {
-        id: student.id,
-        schoolId: student.schoolId,
-        name: student.name,
-        classDisplayName: student.schoolClass.displayName,
-      },
+      student: data.student,
       upiConfig: {
         upiId,
         payeeName,
@@ -129,13 +81,10 @@ export async function GET(req: Request) {
       invoices: enrichedInvoices,
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/fees error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load fee invoices" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

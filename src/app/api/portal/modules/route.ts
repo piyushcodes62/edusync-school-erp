@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
-import { prisma } from "@/lib/prisma";
 import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
@@ -17,48 +16,14 @@ export async function GET(req: Request) {
     const studentId = url.searchParams.get("studentId") || undefined;
     const subjectId = url.searchParams.get("subjectId") || undefined;
 
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
-
-    const [modules, progressRows] = await Promise.all([
-      prisma.studyModule.findMany({
-        where: {
-          classId: student.classId,
-          isPublished: true,
-          ...(subjectId ? { subjectId } : {}),
-        },
-        include: {
-          subject: { select: { id: true, name: true, code: true } },
-          teacher: { select: { id: true, name: true } },
-        },
-        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-      }),
-      prisma.moduleProgress.findMany({
-        where: { studentId: student.id },
-      }),
-    ]);
-
-    const progressMap = new Map(progressRows.map((p) => [p.moduleId, p]));
-
-    const enrichedModules = modules.map((m) => {
-      const prog = progressMap.get(m.id);
-      return {
-        id: m.id,
-        classId: m.classId,
-        subjectId: m.subjectId,
-        subject: m.subject,
-        teacher: m.teacher,
-        title: m.title,
-        chapter: m.chapter,
-        description: m.description,
-        notesContent: m.notesContent,
-        pdfFileId: m.pdfFileId,
-        videoUrl: m.videoUrl,
-        sortOrder: m.sortOrder,
-        createdAt: m.createdAt,
-        completed: prog?.completed ?? false,
-        completedAt: prog?.completedAt ?? null,
-      };
-    });
+    const data = await convexQuery(
+      convexInternal.dataPortal.getPortalModulesData,
+      {
+        userId: auth.user.id,
+        studentId,
+        subjectId,
+      }
+    );
 
     const subjectStats = new Map<
       string,
@@ -71,23 +36,28 @@ export async function GET(req: Request) {
       }
     >();
 
-    for (const mod of enrichedModules) {
-      let stat = subjectStats.get(mod.subjectId);
-      if (!stat) {
+    const enrichedModules = data.modules.map((m) => {
+      const sid = m.subject?.id ?? "unknown";
+      let stat = subjectStats.get(sid);
+      if (!stat && m.subject) {
         stat = {
-          subjectId: mod.subjectId,
-          subjectName: mod.subject.name,
-          subjectCode: mod.subject.code,
+          subjectId: m.subject.id,
+          subjectName: m.subject.name,
+          subjectCode: m.subject.code,
           totalModules: 0,
           completedModules: 0,
         };
-        subjectStats.set(mod.subjectId, stat);
+        subjectStats.set(sid, stat);
       }
-      stat.totalModules += 1;
-      if (mod.completed) {
-        stat.completedModules += 1;
+      if (stat) {
+        stat.totalModules += 1;
+        if (m.completed) stat.completedModules += 1;
       }
-    }
+      return {
+        ...m,
+        subjectId: m.subject?.id ?? null,
+      };
+    });
 
     const subjectProgress = Array.from(subjectStats.values()).map((s) => ({
       ...s,
@@ -98,23 +68,16 @@ export async function GET(req: Request) {
     }));
 
     return NextResponse.json({
-      student: {
-        id: student.id,
-        schoolId: student.schoolId,
-        name: student.name,
-        classDisplayName: student.schoolClass.displayName,
-      },
+      student: data.student,
+      subjects: data.subjects,
       modules: enrichedModules,
       subjectProgress,
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/modules error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load study modules" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

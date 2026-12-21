@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
-import { EXAM_MARK_STATUSES, ROLES } from "@/lib/constants";
+import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateMarksheetPdf } from "@/lib/pdf";
-import { prisma } from "@/lib/prisma";
-import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
@@ -18,62 +17,56 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const termIdParam = url.searchParams.get("termId") || undefined;
     const studentId = url.searchParams.get("studentId") || undefined;
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
 
-    const publishedMarks = await prisma.examMark.findMany({
-      where: {
-        studentId: student.id,
-        status: EXAM_MARK_STATUSES.PUBLISHED,
-        ...(termIdParam ? { examTermId: termIdParam } : {}),
-      },
-      include: {
-        subject: { select: { id: true, name: true, code: true } },
-        examTerm: true,
-      },
-      orderBy: [{ examTerm: { createdAt: "desc" } }, { subject: { name: "asc" } }],
-    });
+    const data = await convexQuery(
+      convexInternal.dataPortal.getPortalResultsData,
+      {
+        userId: auth.user.id,
+        studentId,
+        termId: termIdParam,
+      }
+    );
 
-    if (publishedMarks.length === 0) {
+    if (data.terms.length === 0) {
       return NextResponse.json(
         { error: "No published marks found for this student/term" },
         { status: 404 }
       );
     }
 
-    const targetTerm = termIdParam
-      ? publishedMarks[0]!.examTerm
-      : publishedMarks[0]!.examTerm;
-
-    const termMarks = publishedMarks.filter(
-      (m) => m.examTermId === targetTerm.id
-    );
-
-    const settings = await prisma.schoolSettings.findUnique({
-      where: { id: "default" },
-    });
-
+    const activeTermGroup = data.terms[data.terms.length - 1]!;
     const pdfBytes = await generateMarksheetPdf(
-      student,
-      student.schoolClass,
       {
-        name: targetTerm.name,
-        academicYear: targetTerm.academicYear,
+        schoolId: data.student.schoolId,
+        name: data.student.name,
+        dob: data.student.dob,
+        gender: "",
+        parentName: "",
+        parentWhatsapp: "",
       },
-      termMarks.map((m) => ({
-        subjectName: m.subject.name,
-        subjectCode: m.subject.code,
+      {
+        displayName: data.student.classDisplayName,
+        academicYear: data.student.academicYear,
+      },
+      {
+        name: activeTermGroup.term.name,
+        academicYear: activeTermGroup.term.academicYear,
+      },
+      activeTermGroup.marks.map((m) => ({
+        subjectName: m.subjectName,
+        subjectCode: m.subjectCode,
         marksObtained: m.marksObtained,
         maxMarks: m.maxMarks,
         grade: m.grade,
         remarks: m.remarks,
       })),
       {
-        schoolName: settings?.schoolName ?? getEnv().SCHOOL_NAME,
-        schoolCode: settings?.schoolCode ?? "SCH",
+        schoolName: data.schoolName || getEnv().SCHOOL_NAME,
+        schoolCode: "SCH",
       }
     );
 
-    const safeSchoolId = student.schoolId.replace(/[^A-Za-z0-9_-]/g, "");
+    const safeSchoolId = data.student.schoolId.replace(/[^A-Za-z0-9_-]/g, "");
 
     return new NextResponse(Buffer.from(pdfBytes), {
       status: 200,
@@ -85,13 +78,10 @@ export async function GET(req: Request) {
       },
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/results/pdf error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to generate marksheet PDF" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

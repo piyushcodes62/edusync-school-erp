@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Roboto_Condensed } from "next/font/google";
 import { ConvexClientProvider } from "@/components/providers/ConvexClientProvider";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import "./globals.css";
 
 const robotoCondensed = Roboto_Condensed({
@@ -15,12 +15,12 @@ export async function generateMetadata(): Promise<Metadata> {
   let schoolName = getEnv().SCHOOL_NAME;
   try {
     if (process.env.NEXT_PHASE !== "phase-production-build") {
-      const settings = await prisma.schoolSettings.findUnique({
-        where: { id: "default" },
-        select: { schoolName: true },
-      });
-      if (settings?.schoolName) {
-        schoolName = settings.schoolName;
+      const ctxData = await convexQuery(
+        convexInternal.dataCore.getPublicContextData,
+        {}
+      );
+      if (ctxData.settings?.schoolName) {
+        schoolName = ctxData.settings.schoolName;
       }
     }
   } catch {

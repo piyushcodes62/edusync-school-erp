@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import {
   getClientIp,
   publicReadLimiter,
@@ -14,24 +14,13 @@ export async function GET(req: Request) {
   }
 
   const env = getEnv();
-  const [settings, classes] = await Promise.all([
-    prisma.schoolSettings.findUnique({ where: { id: "default" } }),
-    prisma.schoolClass.findMany({
-      orderBy: [{ name: "asc" }, { section: "asc" }],
-      select: {
-        id: true,
-        name: true,
-        section: true,
-        displayName: true,
-        academicYear: true,
-        admissionFeeInr: true,
-        monthlyFeeInr: true,
-      },
-    }),
+  const [ctxData, classes] = await Promise.all([
+    convexQuery(convexInternal.dataCore.getPublicContextData, {}),
+    convexQuery(convexInternal.dataCore.getPublicClassesList, {}),
   ]);
 
   return NextResponse.json({
-    schoolName: settings?.schoolName ?? env.SCHOOL_NAME,
+    schoolName: ctxData.settings?.schoolName ?? env.SCHOOL_NAME,
     requireDobForResults: true,
     classes,
   });

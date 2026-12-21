@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAuth, verifyReceiptToken } from "@/lib/auth";
 import { ADMISSION_STATUSES, PAYMENT_STATUSES, ROLES } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateAdmissionReceiptPdf } from "@/lib/pdf";
-import { prisma } from "@/lib/prisma";
 import { idParamSchema } from "@/lib/validators";
 
 export async function GET(
@@ -33,39 +33,25 @@ export async function GET(
     authUser = auth.user;
   }
 
-  const admission = await prisma.admissionApplication.findUnique({
-    where: { id: admissionId },
-    include: {
-      schoolClass: {
-        select: { displayName: true, academicYear: true },
-      },
-      transactions: {
-        where: { status: PAYMENT_STATUSES.PAID },
-        orderBy: { verifiedAt: "desc" },
-        take: 1,
-      },
-    },
-  });
+  const data = await convexQuery(
+    convexInternal.dataAdmissionsPayments.getAdmissionReceiptAndIdData,
+    { admissionId }
+  );
 
-  if (!admission) {
+  if (!data) {
     return NextResponse.json(
       { error: "Admission application not found" },
       { status: 404 }
     );
   }
 
+  const { admission, linkedParentUserId, paidTx, settings } = data;
+
   if (!hasValidToken && authUser) {
     if (authUser.role === ROLES.ADMIN) {
       // allowed
     } else if (authUser.role === ROLES.PARENT_STUDENT) {
-      if (!admission.studentId) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-      }
-      const student = await prisma.student.findUnique({
-        where: { id: admission.studentId },
-        select: { parentUserId: true },
-      });
-      if (!student || student.parentUserId !== authUser.id) {
+      if (!linkedParentUserId || linkedParentUserId !== authUser.id) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     } else {
@@ -84,11 +70,6 @@ export async function GET(
   }
 
   const env = getEnv();
-  const settings = await prisma.schoolSettings.findUnique({
-    where: { id: "default" },
-  });
-
-  const paidTx = admission.transactions[0] ?? null;
   const pdfBytes = await generateAdmissionReceiptPdf(
     {
       id: admission.id,
@@ -102,15 +83,15 @@ export async function GET(
       feeAmountInr: admission.feeAmountInr,
       schoolId: admission.schoolId,
       schoolClass: {
-        displayName: admission.schoolClass.displayName,
+        displayName: admission.classDisplayName,
       },
     },
     paidTx
       ? {
           id: paidTx.id,
-          amountInr: paidTx.amountInr,
+          amountInr: admission.feeAmountInr,
           method: paidTx.method,
-          status: paidTx.status,
+          status: PAYMENT_STATUSES.PAID,
           utrNumber: paidTx.utrNumber,
           gatewayPaymentId: paidTx.gatewayPaymentId,
           verifiedAt: paidTx.verifiedAt,

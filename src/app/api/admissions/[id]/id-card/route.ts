@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAuth, verifyReceiptToken } from "@/lib/auth";
 import { ADMISSION_STATUSES, ROLES } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateStudentIdCardPdf } from "@/lib/pdf";
-import { prisma } from "@/lib/prisma";
 import { idParamSchema } from "@/lib/validators";
 
 export async function GET(
@@ -33,25 +33,24 @@ export async function GET(
     authUser = auth.user;
   }
 
-  const admission = await prisma.admissionApplication.findUnique({
-    where: { id: admissionId },
-    include: {
-      schoolClass: {
-        select: { displayName: true, academicYear: true },
-      },
-    },
-  });
+  const data = await convexQuery(
+    convexInternal.dataAdmissionsPayments.getAdmissionReceiptAndIdData,
+    { admissionId }
+  );
 
-  if (!admission) {
+  if (!data) {
     return NextResponse.json(
       { error: "Admission application not found" },
       { status: 404 }
     );
   }
 
+  const { admission, linkedParentUserId, studentAdmittedAt, settings } = data;
+
   if (
     admission.status !== ADMISSION_STATUSES.CONFIRMED ||
-    !admission.studentId
+    !admission.studentId ||
+    !admission.schoolId
   ) {
     if (!hasValidToken && authUser && authUser.role !== ROLES.ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -62,22 +61,11 @@ export async function GET(
     );
   }
 
-  const student = await prisma.student.findUnique({
-    where: { id: admission.studentId },
-  });
-
-  if (!student) {
-    return NextResponse.json(
-      { error: "Linked student record not found" },
-      { status: 404 }
-    );
-  }
-
   if (!hasValidToken && authUser) {
     if (authUser.role === ROLES.ADMIN) {
       // allowed
     } else if (authUser.role === ROLES.PARENT_STUDENT) {
-      if (student.parentUserId !== authUser.id) {
+      if (!linkedParentUserId || linkedParentUserId !== authUser.id) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     } else {
@@ -86,24 +74,20 @@ export async function GET(
   }
 
   const env = getEnv();
-  const settings = await prisma.schoolSettings.findUnique({
-    where: { id: "default" },
-  });
-
   const pdfBytes = await generateStudentIdCardPdf(
     {
-      schoolId: student.schoolId,
-      name: student.name,
-      dob: student.dob,
-      gender: student.gender,
-      parentName: student.parentName,
-      parentWhatsapp: student.parentWhatsapp,
-      address: student.address,
-      admittedAt: student.admittedAt,
+      schoolId: admission.schoolId,
+      name: admission.studentName,
+      dob: admission.dob,
+      gender: admission.gender,
+      parentName: admission.parentName,
+      parentWhatsapp: admission.parentWhatsapp,
+      address: admission.address,
+      admittedAt: studentAdmittedAt ?? admission.updatedAt,
     },
     {
-      displayName: admission.schoolClass.displayName,
-      academicYear: admission.schoolClass.academicYear,
+      displayName: admission.classDisplayName,
+      academicYear: admission.academicYear,
     },
     {
       schoolName: settings?.schoolName ?? env.SCHOOL_NAME,
@@ -115,7 +99,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="id-card-${student.schoolId}.pdf"`,
+      "Content-Disposition": `inline; filename="id-card-${admission.schoolId}.pdf"`,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },

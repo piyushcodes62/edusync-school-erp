@@ -6,9 +6,9 @@ import {
   verifyAdmissionAccessCookie,
 } from "@/lib/auth";
 import { PAYMENT_TARGET_TYPES, ROLES } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { isPaymentError, submitUtrForTransaction } from "@/lib/payments";
-import { prisma } from "@/lib/prisma";
 import {
   getClientIp,
   paymentLimiter,
@@ -68,20 +68,20 @@ export async function POST(req: Request) {
   let resolvedAdmissionId: string | null = admissionId ?? null;
 
   if (!requiresParentAuth && transactionId) {
-    const tx = await prisma.paymentTransaction.findUnique({
-      where: { id: transactionId },
-      select: { id: true, targetType: true, admissionId: true },
-    });
-    if (!tx) {
+    const details = await convexQuery(
+      convexInternal.dataAdmissionsPayments.getTransactionDetails,
+      { transactionId }
+    );
+    if (!details) {
       return NextResponse.json(
         { error: "Payment transaction not found" },
         { status: 404 }
       );
     }
-    if (tx.targetType === PAYMENT_TARGET_TYPES.FEE_INVOICE) {
+    if (details.transaction.targetType === PAYMENT_TARGET_TYPES.FEE_INVOICE) {
       requiresParentAuth = true;
     } else {
-      resolvedAdmissionId = tx.admissionId ?? resolvedAdmissionId;
+      resolvedAdmissionId = details.transaction.admissionId ?? resolvedAdmissionId;
     }
   }
 

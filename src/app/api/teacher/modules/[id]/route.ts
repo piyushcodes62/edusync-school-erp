@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
-import { ROLES, UPLOAD_PURPOSES } from "@/lib/constants";
-import { assertSameOrigin } from "@/lib/csrf";
-import { prisma, withSqliteRetry } from "@/lib/prisma";
+import { ROLES } from "@/lib/constants";
 import {
-  assertTeacherSubjectAccess,
-  authorizationErrorResponse,
-  isAuthorizationError,
-} from "@/lib/rbac";
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
+import { assertSameOrigin } from "@/lib/csrf";
 import {
   InvalidVideoUrlError,
   sanitizeText,
@@ -41,17 +40,6 @@ export async function PATCH(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.studyModule.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Module not found" }, { status: 404 });
-    }
-
-    await assertTeacherSubjectAccess(
-      auth.user.id,
-      existing.classId,
-      existing.subjectId
-    );
-
     const rawBody: unknown = await req.json().catch(() => null);
     const parsed = updateModuleSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -71,90 +59,38 @@ export async function PATCH(
       }
     }
 
-    if (data.pdfFileId) {
-      const file = await prisma.uploadedFile.findUnique({
-        where: { id: data.pdfFileId },
-      });
-      if (!file) {
-        return NextResponse.json(
-          { error: "Invalid pdfFileId: file not found" },
-          { status: 400 }
-        );
+    const updated = await convexMutation(
+      convexInternal.dataTeacher.updateTeacherModule,
+      {
+        teacherId: auth.user.id,
+        moduleId: id,
+        title: data.title !== undefined ? sanitizeText(data.title) : undefined,
+        chapter:
+          data.chapter !== undefined ? sanitizeText(data.chapter) : undefined,
+        description:
+          data.description !== undefined
+            ? sanitizeText(data.description)
+            : undefined,
+        notesContent:
+          data.notesContent !== undefined
+            ? sanitizeText(data.notesContent)
+            : undefined,
+        pdfFileId: data.pdfFileId,
+        videoUrl: normalizedVideoUrl,
+        isPublished: data.isPublished,
+        sortOrder: data.sortOrder,
       }
-      if (file.purpose !== UPLOAD_PURPOSES.MODULE_PDF) {
-        return NextResponse.json(
-          { error: "Uploaded file must have purpose MODULE_PDF" },
-          { status: 400 }
-        );
-      }
-      if (
-        file.uploadedByUserId !== auth.user.id &&
-        existing.pdfFileId !== data.pdfFileId
-      ) {
-        return NextResponse.json(
-          { error: "Forbidden: you do not own this uploaded PDF" },
-          { status: 403 }
-        );
-      }
-    }
-
-    const updated = await withSqliteRetry(() =>
-      prisma.$transaction(async (tx) => {
-        if (data.pdfFileId) {
-          await tx.uploadedFile.update({
-            where: { id: data.pdfFileId },
-            data: { ownerClassId: existing.classId },
-          });
-        }
-
-        return tx.studyModule.update({
-          where: { id: existing.id },
-          data: {
-            ...(data.title !== undefined
-              ? { title: sanitizeText(data.title) }
-              : {}),
-            ...(data.chapter !== undefined
-              ? { chapter: sanitizeText(data.chapter) }
-              : {}),
-            ...(data.description !== undefined
-              ? { description: sanitizeText(data.description) }
-              : {}),
-            ...(data.notesContent !== undefined
-              ? { notesContent: sanitizeText(data.notesContent) }
-              : {}),
-            ...(data.pdfFileId !== undefined
-              ? { pdfFileId: data.pdfFileId }
-              : {}),
-            ...(normalizedVideoUrl !== undefined
-              ? { videoUrl: normalizedVideoUrl }
-              : {}),
-            ...(data.isPublished !== undefined
-              ? { isPublished: data.isPublished }
-              : {}),
-            ...(data.sortOrder !== undefined
-              ? { sortOrder: data.sortOrder }
-              : {}),
-          },
-          include: {
-            schoolClass: { select: { id: true, displayName: true } },
-            subject: { select: { id: true, name: true, code: true } },
-          },
-        });
-      })
     );
 
     return NextResponse.json({ module: updated });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
     if (err instanceof InvalidVideoUrlError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("PATCH /api/teacher/modules/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to update module" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }
@@ -171,27 +107,16 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.studyModule.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Module not found" }, { status: 404 });
-    }
-
-    await assertTeacherSubjectAccess(
-      auth.user.id,
-      existing.classId,
-      existing.subjectId
-    );
-
-    await prisma.studyModule.delete({ where: { id: existing.id } });
+    await convexMutation(convexInternal.dataTeacher.deleteTeacherModule, {
+      teacherId: auth.user.id,
+      moduleId: id,
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("DELETE /api/teacher/modules/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to delete module" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

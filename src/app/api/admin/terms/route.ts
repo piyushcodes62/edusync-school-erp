@@ -2,8 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 
 const createTermSchema = z
   .object({
@@ -21,10 +26,7 @@ export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
 
-  const terms = await prisma.examTerm.findMany({
-    orderBy: [{ academicYear: "desc" }, { createdAt: "asc" }],
-  });
-
+  const terms = await convexQuery(convexInternal.dataAdmin.listAdminTerms, {});
   return NextResponse.json({ terms });
 }
 
@@ -51,27 +53,16 @@ export async function POST(req: Request) {
   }
 
   try {
-    const term = await prisma.examTerm.create({
-      data: {
-        name: parsed.data.name,
-        academicYear: parsed.data.academicYear,
-        isActive: parsed.data.isActive,
-      },
-    });
-
+    const term = await convexMutation(
+      convexInternal.dataAdmin.createAdminTerm,
+      parsed.data
+    );
     return NextResponse.json({ term }, { status: 201 });
   } catch (err) {
-    const code = (err as { code?: unknown })?.code;
-    if (code === "P2002") {
-      return NextResponse.json(
-        { error: "An exam term with this name and academic year already exists" },
-        { status: 409 }
-      );
-    }
-    console.error("POST /api/admin/terms error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to create exam term" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

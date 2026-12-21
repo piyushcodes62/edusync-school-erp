@@ -1,4 +1,3 @@
-import { WhatsAppLog } from "@prisma/client";
 import {
   ATTENDANCE_STATUSES,
   WHATSAPP_PROVIDER_MODES,
@@ -6,8 +5,29 @@ import {
   WHATSAPP_TEMPLATES,
   WhatsAppTemplateName,
 } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+} from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
+
+export interface WhatsAppLog {
+  id: string;
+  recipientPhone: string;
+  recipientName: string;
+  templateName: string;
+  renderedMessage: string;
+  qrImageDataUrl?: string | null;
+  upiDeepLink?: string | null;
+  providerMode: string;
+  status: string;
+  providerMessageId?: string | null;
+  errorMessage?: string | null;
+  relatedEntityType?: string | null;
+  relatedEntityId?: string | null;
+  createdAt: string;
+}
 
 export interface WhatsAppDeliveryOptions {
   recipientPhone: string;
@@ -119,19 +139,17 @@ export async function dispatchWhatsAppMessage(
   const cfg = getWhatsAppConfig();
 
   if (!cfg.isLive) {
-    return prisma.whatsAppLog.create({
-      data: {
-        recipientPhone: options.recipientPhone,
-        recipientName: options.recipientName,
-        templateName: options.templateName,
-        renderedMessage: options.renderedMessage,
-        qrImageDataUrl: options.qrImageDataUrl ?? null,
-        upiDeepLink: options.upiDeepLink ?? null,
-        providerMode: WHATSAPP_PROVIDER_MODES.SANDBOX,
-        status: WHATSAPP_STATUSES.SIMULATED,
-        relatedEntityType: options.relatedEntityType ?? null,
-        relatedEntityId: options.relatedEntityId ?? null,
-      },
+    return convexMutation(convexInternal.dataCore.createWhatsAppLogRecord, {
+      recipientPhone: options.recipientPhone,
+      recipientName: options.recipientName,
+      templateName: options.templateName,
+      renderedMessage: options.renderedMessage,
+      qrImageDataUrl: options.qrImageDataUrl ?? undefined,
+      upiDeepLink: options.upiDeepLink ?? undefined,
+      providerMode: WHATSAPP_PROVIDER_MODES.SANDBOX,
+      status: WHATSAPP_STATUSES.SIMULATED,
+      relatedEntityType: options.relatedEntityType ?? undefined,
+      relatedEntityId: options.relatedEntityId ?? undefined,
     });
   }
 
@@ -144,21 +162,19 @@ export async function dispatchWhatsAppMessage(
     templateParams: options.templateParams,
   });
 
-  return prisma.whatsAppLog.create({
-    data: {
-      recipientPhone: options.recipientPhone,
-      recipientName: options.recipientName,
-      templateName: options.templateName,
-      renderedMessage: options.renderedMessage,
-      qrImageDataUrl: options.qrImageDataUrl ?? null,
-      upiDeepLink: options.upiDeepLink ?? null,
-      providerMode: WHATSAPP_PROVIDER_MODES.META_CLOUD,
-      status: result.ok ? WHATSAPP_STATUSES.SENT : WHATSAPP_STATUSES.FAILED,
-      providerMessageId: result.ok ? result.providerMessageId : null,
-      errorMessage: result.ok ? null : result.errorMessage,
-      relatedEntityType: options.relatedEntityType ?? null,
-      relatedEntityId: options.relatedEntityId ?? null,
-    },
+  return convexMutation(convexInternal.dataCore.createWhatsAppLogRecord, {
+    recipientPhone: options.recipientPhone,
+    recipientName: options.recipientName,
+    templateName: options.templateName,
+    renderedMessage: options.renderedMessage,
+    qrImageDataUrl: options.qrImageDataUrl ?? undefined,
+    upiDeepLink: options.upiDeepLink ?? undefined,
+    providerMode: WHATSAPP_PROVIDER_MODES.META_CLOUD,
+    status: result.ok ? WHATSAPP_STATUSES.SENT : WHATSAPP_STATUSES.FAILED,
+    providerMessageId: result.ok ? result.providerMessageId ?? undefined : undefined,
+    errorMessage: result.ok ? undefined : result.errorMessage,
+    relatedEntityType: options.relatedEntityType ?? undefined,
+    relatedEntityId: options.relatedEntityId ?? undefined,
   });
 }
 
@@ -395,8 +411,8 @@ export class WhatsAppLogNotFoundError extends Error {
 }
 
 export async function retryWhatsAppLog(logId: string): Promise<WhatsAppLog> {
-  const existing = await prisma.whatsAppLog.findUnique({
-    where: { id: logId },
+  const existing = await convexQuery(convexInternal.dataCore.getWhatsAppLogById, {
+    id: logId,
   });
   if (!existing) {
     throw new WhatsAppLogNotFoundError();
@@ -404,14 +420,16 @@ export async function retryWhatsAppLog(logId: string): Promise<WhatsAppLog> {
 
   const cfg = getWhatsAppConfig();
   if (!cfg.isLive) {
-    return prisma.whatsAppLog.update({
-      where: { id: logId },
-      data: {
+    const updated = await convexMutation(
+      convexInternal.dataCore.updateWhatsAppLogStatus,
+      {
+        id: logId,
         providerMode: WHATSAPP_PROVIDER_MODES.SANDBOX,
         status: WHATSAPP_STATUSES.SIMULATED,
-        errorMessage: null,
-      },
-    });
+      }
+    );
+    if (!updated) throw new WhatsAppLogNotFoundError();
+    return updated;
   }
 
   const result = await postToMetaCloudApi({
@@ -423,15 +441,18 @@ export async function retryWhatsAppLog(logId: string): Promise<WhatsAppLog> {
     templateParams: [existing.renderedMessage],
   });
 
-  return prisma.whatsAppLog.update({
-    where: { id: logId },
-    data: {
+  const updated = await convexMutation(
+    convexInternal.dataCore.updateWhatsAppLogStatus,
+    {
+      id: logId,
       providerMode: WHATSAPP_PROVIDER_MODES.META_CLOUD,
       status: result.ok ? WHATSAPP_STATUSES.SENT : WHATSAPP_STATUSES.FAILED,
       providerMessageId: result.ok
-        ? result.providerMessageId
-        : existing.providerMessageId,
-      errorMessage: result.ok ? null : result.errorMessage,
-    },
-  });
+        ? result.providerMessageId ?? undefined
+        : existing.providerMessageId ?? undefined,
+      errorMessage: result.ok ? undefined : result.errorMessage,
+    }
+  );
+  if (!updated) throw new WhatsAppLogNotFoundError();
+  return updated;
 }

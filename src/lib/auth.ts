@@ -5,14 +5,13 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
   ADMISSION_ACCESS_COOKIE_NAME,
-  AUDIT_ACTIONS,
   Role,
   ROLE_VALUES,
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
 } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { upstashGet, upstashSetEx } from "@/lib/rate-limit";
 import { passwordSchema } from "@/lib/validators";
 
@@ -197,30 +196,17 @@ async function isSessionRevoked(payload: SessionPayload): Promise<boolean> {
     }
   }
 
-  // Persistent DB check across serverless instances without extra schema migrations
-  const revocationConditions = [];
-  if (payload.jti) {
-    revocationConditions.push({
-      action: AUDIT_ACTIONS.AUTH_LOGOUT,
-      detailsJson: { contains: payload.jti },
-    });
-  }
-  if (payload.iatMs !== undefined) {
-    revocationConditions.push({
-      action: AUDIT_ACTIONS.PASSWORD_CHANGED,
-      createdAt: { gt: new Date(payload.iatMs) },
-    });
-  }
-  if (revocationConditions.length > 0) {
-    const found = await prisma.auditLog.findFirst({
-      where: {
-        targetEntity: "User",
-        targetId: payload.sub,
-        OR: revocationConditions,
-      },
-      select: { id: true },
-    });
-    if (found) return true;
+  // Persistent DB check across serverless instances via Convex auditLogs
+  if (payload.jti || payload.iatMs !== undefined) {
+    const revokedInDb = await convexQuery(
+      convexInternal.dataCore.checkSessionRevocation,
+      {
+        userId: payload.sub,
+        jti: payload.jti,
+        iatMs: payload.iatMs,
+      }
+    );
+    if (revokedInDb) return true;
   }
 
   return false;
@@ -377,18 +363,8 @@ async function loadActiveUser(userId: string): Promise<{
   inactiveOrLocked: boolean;
   reason?: string;
 }> {
-  const row = await prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      phone: true,
-      role: true,
-      isActive: true,
-      mustChangePassword: true,
-      lockedUntil: true,
-    },
+  const row = await convexQuery(convexInternal.dataCore.loadActiveUser, {
+    userId,
   });
 
   if (!row) {
@@ -401,7 +377,8 @@ async function loadActiveUser(userId: string): Promise<{
       reason: "Account is deactivated",
     };
   }
-  if (row.lockedUntil && row.lockedUntil > new Date()) {
+  const lockedUntilDate = row.lockedUntil ? new Date(row.lockedUntil) : null;
+  if (lockedUntilDate && lockedUntilDate > new Date()) {
     return {
       user: null,
       inactiveOrLocked: true,
@@ -414,8 +391,14 @@ async function loadActiveUser(userId: string): Promise<{
 
   return {
     user: {
-      ...row,
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      phone: row.phone,
       role: row.role as Role,
+      isActive: row.isActive,
+      mustChangePassword: row.mustChangePassword,
+      lockedUntil: lockedUntilDate,
     },
     inactiveOrLocked: false,
   };

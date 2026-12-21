@@ -1,18 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { ATTENDANCE_STATUSES, LEAVE_STATUSES, ROLES } from "@/lib/constants";
 import {
-  ATTENDANCE_STATUSES,
-  LEAVE_STATUSES,
-  ROLES,
-} from "@/lib/constants";
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { getSchoolBillingMonth } from "@/lib/dates";
-import { prisma } from "@/lib/prisma";
-import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
 import { billingMonthSchema, idParamSchema } from "@/lib/validators";
 
 const attendanceQuerySchema = z
@@ -40,39 +35,20 @@ export async function GET(req: Request) {
     }
 
     const month = parsed.data.month ?? getSchoolBillingMonth();
-    const student = await getOwnedStudentOrThrow(
-      auth.user,
-      parsed.data.studentId
+    const data = await convexQuery(
+      convexInternal.dataPortal.getPortalAttendanceData,
+      {
+        userId: auth.user.id,
+        studentId: parsed.data.studentId,
+        month,
+      }
     );
-
-    const monthStart = `${month}-01`;
-    const monthEnd = `${month}-31`;
-
-    const [records, approvedLeaves] = await Promise.all([
-      prisma.attendanceRecord.findMany({
-        where: {
-          studentId: student.id,
-          date: { gte: monthStart, lte: monthEnd },
-        },
-        orderBy: { date: "asc" },
-      }),
-      prisma.leaveApplication.findMany({
-        where: {
-          studentId: student.id,
-          status: LEAVE_STATUSES.APPROVED,
-          startDate: { lte: monthEnd },
-          endDate: { gte: monthStart },
-        },
-        orderBy: { startDate: "asc" },
-      }),
-    ]);
 
     let present = 0;
     let absent = 0;
     let late = 0;
     let onLeave = 0;
-
-    for (const r of records) {
+    for (const r of data.records) {
       if (r.status === ATTENDANCE_STATUSES.PRESENT) present += 1;
       else if (r.status === ATTENDANCE_STATUSES.ABSENT) absent += 1;
       else if (r.status === ATTENDANCE_STATUSES.LATE) late += 1;
@@ -87,33 +63,34 @@ export async function GET(req: Request) {
         ? 100
         : 0;
 
+    const monthStart = `${month}-01`;
+    const monthEnd = `${month}-31`;
+    const approvedLeaves = data.leaves.filter(
+      (l) =>
+        l.status === LEAVE_STATUSES.APPROVED &&
+        l.startDate <= monthEnd &&
+        l.endDate >= monthStart
+    );
+
     return NextResponse.json({
-      student: {
-        id: student.id,
-        schoolId: student.schoolId,
-        name: student.name,
-        classDisplayName: student.schoolClass.displayName,
-      },
-      month,
-      records,
+      student: data.student,
+      month: data.month,
+      records: data.records,
       approvedLeaves,
       summary: {
         present,
         absent,
         late,
         onLeave,
-        totalMarked: records.length,
+        totalMarked: data.records.length,
         attendancePct,
       },
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/attendance error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to load attendance" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

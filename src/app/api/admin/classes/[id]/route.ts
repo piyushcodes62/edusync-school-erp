@@ -2,8 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
-import { prisma } from "@/lib/prisma";
 import { idParamSchema } from "@/lib/validators";
 
 const updateClassSchema = z
@@ -56,44 +60,20 @@ export async function PATCH(
     );
   }
 
-  const existing = await prisma.schoolClass.findUnique({
-    where: { id: classId },
-  });
-  if (!existing) {
-    return NextResponse.json({ error: "Class not found" }, { status: 404 });
-  }
-
-  const nextName = parsed.data.name ?? existing.name;
-  const nextSection = parsed.data.section ?? existing.section;
-  const nextDisplayName = `${nextName} - ${nextSection}`;
-
   try {
-    const schoolClass = await prisma.schoolClass.update({
-      where: { id: classId },
-      data: {
-        name: nextName,
-        section: nextSection,
-        displayName: nextDisplayName,
-        academicYear: parsed.data.academicYear ?? existing.academicYear,
-        admissionFeeInr:
-          parsed.data.admissionFeeInr ?? existing.admissionFeeInr,
-        monthlyFeeInr: parsed.data.monthlyFeeInr ?? existing.monthlyFeeInr,
-      },
-    });
-
+    const schoolClass = await convexMutation(
+      convexInternal.dataAdmin.updateAdminClass,
+      {
+        classId,
+        ...parsed.data,
+      }
+    );
     return NextResponse.json({ schoolClass });
   } catch (err) {
-    const code = (err as { code?: unknown })?.code;
-    if (code === "P2002") {
-      return NextResponse.json(
-        { error: "A class with this name, section, and year already exists" },
-        { status: 409 }
-      );
-    }
-    console.error("PATCH /api/admin/classes/[id] error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to update class" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

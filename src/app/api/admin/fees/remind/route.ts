@@ -3,9 +3,13 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { AUDIT_ACTIONS, INVOICE_STATUSES, ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { rateLimitResponse, whatsappBlastLimiter } from "@/lib/rate-limit";
 import { buildUpiPaymentData } from "@/lib/upi";
 import { idParamSchema } from "@/lib/validators";
@@ -44,17 +48,19 @@ export async function POST(req: Request) {
     );
   }
 
-  const invoice = await prisma.feeInvoice.findUnique({
-    where: { id: parsed.data.feeInvoiceId },
-    include: { student: true },
-  });
+  const ctxData = await convexQuery(
+    convexInternal.dataAdmin.getInvoiceReminderContext,
+    { feeInvoiceId: parsed.data.feeInvoiceId }
+  );
 
-  if (!invoice) {
+  if (!ctxData) {
     return NextResponse.json(
       { error: "Fee invoice not found" },
       { status: 404 }
     );
   }
+
+  const { invoice, student, settings } = ctxData;
 
   if (invoice.status === INVOICE_STATUSES.PAID) {
     return NextResponse.json(
@@ -64,10 +70,6 @@ export async function POST(req: Request) {
   }
 
   const env = getEnv();
-  const settings = await prisma.schoolSettings.findUnique({
-    where: { id: "default" },
-  });
-
   const schoolName = settings?.schoolName ?? env.SCHOOL_NAME;
   const upiId = settings?.upiId ?? env.SCHOOL_UPI_ID;
   const payeeName = settings?.payeeName ?? env.SCHOOL_PAYEE_NAME;
@@ -80,12 +82,12 @@ export async function POST(req: Request) {
   });
 
   const log = await sendMonthlyFeeNotice({
-    parentWhatsapp: invoice.student.parentWhatsapp,
-    parentName: invoice.student.parentName,
-    studentName: invoice.student.name,
-    schoolId: invoice.student.schoolId,
+    parentWhatsapp: student.parentWhatsapp,
+    parentName: student.parentName,
+    studentName: student.name,
+    schoolId: student.schoolId,
     billingMonth: invoice.billingMonth,
-    breakdown: invoice.breakdownJson,
+    breakdown: invoice.breakdownItems,
     totalAmountInr: invoice.totalAmountInr,
     dueDate: invoice.dueDate,
     qrImageDataUrl: upi.qrDataUrl,
@@ -94,9 +96,8 @@ export async function POST(req: Request) {
     feeInvoiceId: invoice.id,
   });
 
-  await prisma.feeInvoice.update({
-    where: { id: invoice.id },
-    data: { lastReminderAt: new Date() },
+  await convexMutation(convexInternal.dataAdmin.markInvoiceReminded, {
+    feeInvoiceId: invoice.id,
   });
 
   await recordAuditLog({
@@ -107,8 +108,8 @@ export async function POST(req: Request) {
     targetId: invoice.id,
     details: {
       type: "INDIVIDUAL_FEE_REMINDER",
-      studentId: invoice.studentId,
-      schoolId: invoice.student.schoolId,
+      studentId: student.id,
+      schoolId: student.schoolId,
       whatsAppLogId: log.id,
     },
     req,

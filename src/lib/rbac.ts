@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
-import { ROLES, STUDENT_STATUSES } from "@/lib/constants";
-import { prisma } from "@/lib/prisma";
+import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 
 export class AuthorizationError extends Error {
   status: number;
@@ -27,49 +31,37 @@ export async function getOwnedStudentOrThrow(
     throw new AuthorizationError(403, "Forbidden");
   }
 
-  const ownedStudents = await prisma.student.findMany({
-    where: { parentUserId: user.id },
-    include: { schoolClass: true },
-    orderBy: { createdAt: "asc" },
-  });
-
-  if (ownedStudents.length === 0) {
-    throw new AuthorizationError(403, "No student linked to this account");
+  try {
+    return await convexQuery(convexInternal.dataPortal.verifyOwnedStudent, {
+      userId: user.id,
+      studentId,
+    });
+  } catch (err) {
+    const mapped = mapConvexError(err);
+    throw new AuthorizationError(
+      mapped.status === 404 ? 403 : mapped.status,
+      mapped.message
+    );
   }
-
-  if (studentId) {
-    const match = ownedStudents.find((s) => s.id === studentId);
-    if (!match) {
-      throw new AuthorizationError(403, "Forbidden: student access denied");
-    }
-    return match;
-  }
-
-  return (
-    ownedStudents.find((s) => s.status === STUDENT_STATUSES.ACTIVE) ??
-    ownedStudents[0]!
-  );
 }
 
 export async function assertTeacherClassAccess(
   userId: string,
   classId: string
 ) {
-  const assignment = await prisma.teacherAssignment.findFirst({
-    where: {
-      teacherId: userId,
-      classId,
-    },
+  const res = await convexQuery(convexInternal.dataTeacher.verifyTeacherAccess, {
+    teacherId: userId,
+    classId,
   });
 
-  if (!assignment) {
+  if (!res.allowed) {
     throw new AuthorizationError(
       403,
       "Forbidden: teacher is not assigned to this class"
     );
   }
 
-  return assignment;
+  return res;
 }
 
 export async function assertTeacherSubjectAccess(
@@ -77,22 +69,18 @@ export async function assertTeacherSubjectAccess(
   classId: string,
   subjectId: string
 ) {
-  const assignment = await prisma.teacherAssignment.findUnique({
-    where: {
-      teacherId_classId_subjectId: {
-        teacherId: userId,
-        classId,
-        subjectId,
-      },
-    },
+  const res = await convexQuery(convexInternal.dataTeacher.verifyTeacherAccess, {
+    teacherId: userId,
+    classId,
+    subjectId,
   });
 
-  if (!assignment) {
+  if (!res.allowed) {
     throw new AuthorizationError(
       403,
       "Forbidden: teacher is not assigned to this class and subject"
     );
   }
 
-  return assignment;
+  return res;
 }

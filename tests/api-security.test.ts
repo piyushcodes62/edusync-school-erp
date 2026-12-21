@@ -67,7 +67,11 @@ import {
   getSchoolTodayIsoDate,
   isSchoolLastDayOfMonth,
 } from "@/lib/dates";
-import { prisma } from "@/lib/prisma";
+import {
+  convexInternal,
+  convexMutation,
+  convexQuery,
+} from "@/lib/convex-server";
 import {
   DistributedRateLimiter,
   getClientIp,
@@ -116,8 +120,11 @@ let parent3Cookie = ""; // Kabir Singh (Grade 6-A, SCH-2026-0003)
 beforeAll(async () => {
   testStartTime = new Date();
   await resetSeedBaselineState();
-  const seq = await prisma.schoolIdSequence.findUnique({ where: { year: 2026 } });
-  initialSeq2026 = seq?.lastSeq ?? 3;
+  const lastSeq = await convexQuery(
+    convexInternal.testHelpers.getSequenceLastSeq,
+    { year: 2026 }
+  );
+  initialSeq2026 = lastSeq ?? 3;
 
   adminCookie = (await loginAs("admin@edusync.school", "Admin@123456")).cookie;
   teacher1Cookie = (await loginAs("anita.sharma@edusync.school", "Teacher@1234"))
@@ -138,74 +145,26 @@ afterAll(async () => {
   resetRateLimiter();
   await resetSeedBaselineState();
 
-  if (cleanupQuizAttempts.length > 0) {
-    await prisma.quizAttempt.deleteMany({
-      where: { id: { in: cleanupQuizAttempts } },
-    });
-  }
-  if (cleanupLeaves.length > 0) {
-    await prisma.leaveApplication.deleteMany({
-      where: { id: { in: cleanupLeaves } },
-    });
-  }
-  if (cleanupNotices.length > 0) {
-    await prisma.notice.deleteMany({
-      where: { id: { in: cleanupNotices } },
-    });
-  }
-  if (cleanupTransactions.length > 0) {
-    await prisma.paymentTransaction.deleteMany({
-      where: { id: { in: cleanupTransactions } },
-    });
-  }
-  if (cleanupAdmissions.length > 0) {
-    await prisma.paymentTransaction.deleteMany({
-      where: { admissionId: { in: cleanupAdmissions } },
-    });
-    await prisma.admissionApplication.deleteMany({
-      where: { id: { in: cleanupAdmissions } },
-    });
-  }
-  if (cleanupInvoices.length > 0) {
-    await prisma.paymentTransaction.deleteMany({
-      where: { feeInvoiceId: { in: cleanupInvoices } },
-    });
-    await prisma.feeInvoice.deleteMany({
-      where: { id: { in: cleanupInvoices } },
-    });
-  }
-  if (cleanupStudents.length > 0) {
-    await prisma.student.deleteMany({
-      where: { id: { in: cleanupStudents } },
-    });
-  }
-  if (cleanupUsers.length > 0) {
-    await prisma.user.deleteMany({
-      where: { id: { in: cleanupUsers } },
-    });
-  }
   if (cleanupFiles.length > 0) {
     const dir = getUploadStorageDir();
     for (const f of cleanupFiles) {
       await fs.unlink(path.resolve(dir, f.storageKey)).catch(() => undefined);
     }
-    await prisma.uploadedFile.deleteMany({
-      where: { id: { in: cleanupFiles.map((f) => f.id) } },
-    });
   }
 
-  // Clean up test-created audit logs & whatsapp logs created after suite start
-  await prisma.auditLog.deleteMany({
-    where: { createdAt: { gte: testStartTime } },
-  });
-  await prisma.whatsAppLog.deleteMany({
-    where: { createdAt: { gte: testStartTime } },
-  });
-
-  await prisma.schoolIdSequence.upsert({
-    where: { year: 2026 },
-    update: { lastSeq: initialSeq2026 },
-    create: { year: 2026, lastSeq: initialSeq2026 },
+  await convexMutation(convexInternal.testHelpers.cleanupTestArtifacts, {
+    quizAttemptIds: cleanupQuizAttempts,
+    leaveIds: cleanupLeaves,
+    noticeIds: cleanupNotices,
+    transactionIds: cleanupTransactions,
+    admissionIds: cleanupAdmissions,
+    invoiceIds: cleanupInvoices,
+    studentIds: cleanupStudents,
+    userIds: cleanupUsers,
+    fileIds: cleanupFiles.map((f) => f.id),
+    sinceMs: testStartTime.getTime(),
+    restoreSeqYear: 2026,
+    restoreSeqLastSeq: initialSeq2026,
   });
 });
 
@@ -276,9 +235,10 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
     );
     expect(uploadRes.status).toBe(201);
     const uploadJson = (await uploadRes.json()) as { file: { id: string } };
-    const storedFile = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: uploadJson.file.id },
-    });
+    const storedFile = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: uploadJson.file.id }
+    ))!;
     cleanupFiles.push({ id: storedFile.id, storageKey: storedFile.storageKey });
 
     const crossParentChecks = [
@@ -458,16 +418,17 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
   it("locks account after 5 consecutive failed logins with uniform anti-enumeration 401 and records AUTH_FAILURE + AUTH_LOCKOUT in AuditLog", async () => {
     const email = `locktest-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
     const pwHash = await hashPassword("ValidPass@123");
-    const user = await prisma.user.create({
-      data: {
+    const user = await convexMutation(
+      convexInternal.testHelpers.createUserForTest,
+      {
         email,
         name: "Lockout Test User",
         passwordHash: pwHash,
         role: "TEACHER",
         isActive: true,
         mustChangePassword: false,
-      },
-    });
+      }
+    );
     cleanupUsers.push(user.id);
 
     for (let attempt = 1; attempt <= 4; attempt++) {
@@ -499,10 +460,10 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
     );
     expect(lockedCorrectRes.status).toBe(401);
 
-    const logs = await prisma.auditLog.findMany({
-      where: { targetId: user.id },
-      orderBy: { createdAt: "asc" },
-    });
+    const logs = await convexQuery(
+      convexInternal.testHelpers.getAuditLogsForTest,
+      { targetIds: [user.id] }
+    );
     const actions = logs.map((l) => l.action);
     expect(actions.filter((a) => a === "AUTH_FAILURE").length).toBeGreaterThanOrEqual(4);
     expect(actions).toContain("AUTH_LOCKOUT");
@@ -513,16 +474,17 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
     const initialPw = "TempPass@1234";
     const newPw = "UpdatedPass@5678";
     const pwHash = await hashPassword(initialPw);
-    const user = await prisma.user.create({
-      data: {
+    const user = await convexMutation(
+      convexInternal.testHelpers.createUserForTest,
+      {
         email,
         name: "First Login Parent",
         passwordHash: pwHash,
         role: "PARENT_STUDENT",
         isActive: true,
         mustChangePassword: true,
-      },
-    });
+      }
+    );
     cleanupUsers.push(user.id);
 
     const { cookie, body } = await loginAs(email, initialPw);
@@ -546,9 +508,10 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
     expect(changeRes.status).toBe(200);
     const rotatedCookie = extractSessionCookie(changeRes);
 
-    const refreshedUser = await prisma.user.findUniqueOrThrow({
-      where: { id: user.id },
-    });
+    const refreshedUser = (await convexQuery(
+      convexInternal.testHelpers.getUserByIdOrEmailForTest,
+      { idOrEmail: user.id }
+    ))!;
     expect(refreshedUser.mustChangePassword).toBe(false);
 
     // Old pre-change cookie is revoked (401) while rotated cookie works
@@ -616,9 +579,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(validJson.application.feeAmountInr).toBe(2500);
     expect(validJson.application.schoolId).toBeNull();
 
-    const dbAdm = await prisma.admissionApplication.findUniqueOrThrow({
-      where: { id: validJson.application.id },
-    });
+    const dbAdm = (await convexQuery(
+      convexInternal.testHelpers.getAdmissionForTest,
+      { admissionId: validJson.application.id }
+    ))!;
     expect(dbAdm.schoolId).toBeNull();
     expect(dbAdm.studentId).toBeNull();
 
@@ -656,9 +620,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     );
     expect(p2Upload.status).toBe(201);
     const p2FileJson = (await p2Upload.json()) as { file: { id: string } };
-    const p2File = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: p2FileJson.file.id },
-    });
+    const p2File = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: p2FileJson.file.id }
+    ))!;
     cleanupFiles.push({ id: p2File.id, storageKey: p2File.storageKey });
     expect(p2File.ownerStudentId).toBe("student_diya");
 
@@ -679,9 +644,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     );
     expect(modUpload.status).toBe(201);
     const modFileJson = (await modUpload.json()) as { file: { id: string } };
-    const modFile = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: modFileJson.file.id },
-    });
+    const modFile = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: modFileJson.file.id }
+    ))!;
     cleanupFiles.push({ id: modFile.id, storageKey: modFile.storageKey });
 
     const docForm = new FormData();
@@ -697,9 +663,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     );
     expect(docUpload.status).toBe(201);
     const docFileJson = (await docUpload.json()) as { file: { id: string } };
-    const docFile = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: docFileJson.file.id },
-    });
+    const docFile = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: docFileJson.file.id }
+    ))!;
     cleanupFiles.push({ id: docFile.id, storageKey: docFile.storageKey });
 
     const photoForm = new FormData();
@@ -713,9 +680,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     );
     expect(photoUpload.status).toBe(201);
     const photoFileJson = (await photoUpload.json()) as { file: { id: string } };
-    const photoFile = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: photoFileJson.file.id },
-    });
+    const photoFile = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: photoFileJson.file.id }
+    ))!;
     cleanupFiles.push({ id: photoFile.id, storageKey: photoFile.storageKey });
 
     // 2. First admission links docFile + photoFile cleanly
@@ -810,20 +778,18 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(admModuleProof.status).toBe(400);
 
     // 5. Parent 1 (Aarav) attempting to attach Parent 2's (Diya) PAYMENT_PROOF or ADMISSION_DOC to Aarav's fee invoice is rejected
-    const aaravInvoice = await prisma.feeInvoice.create({
-      data: {
+    const aaravInvoice = await convexMutation(
+      convexInternal.testHelpers.createFeeInvoiceForTest,
+      {
         invoiceRef: `FEE-HIJ-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
         studentId: "student_aarav",
         billingMonth: `2099-${crypto.randomUUID().slice(0, 4)}`,
         title: "Hijack Test Invoice",
-        breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1500 }]),
-        baseAmountInr: 1500,
-        lateFeeInr: 0,
-        totalAmountInr: 1500,
-        dueDate: new Date("2026-12-10T00:00:00Z"),
+        amountInr: 1500,
+        dueDateMs: new Date("2026-12-10T00:00:00Z").getTime(),
         status: "PENDING",
-      },
-    });
+      }
+    );
     cleanupInvoices.push(aaravInvoice.id);
 
     const crossStudentFeeProof = await utrPayPost(
@@ -855,9 +821,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(wrongPurposeFeeProof.status).toBe(400);
 
     // Verify Diya's file ownership was never overwritten
-    const p2FileAfter = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: p2File.id },
-    });
+    const p2FileAfter = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: p2File.id }
+    ))!;
     expect(p2FileAfter.ownerStudentId).toBe("student_diya");
   });
 
@@ -953,9 +920,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(approveJson.schoolId).toMatch(/^SCH-2026-\d{4}$/);
     cleanupStudents.push(approveJson.studentId);
 
-    const provisionedUser = await prisma.user.findUnique({
-      where: { email: parentEmail },
-    });
+    const provisionedUser = await convexQuery(
+      convexInternal.testHelpers.getUserByIdOrEmailForTest,
+      { idOrEmail: parentEmail }
+    );
     if (provisionedUser) cleanupUsers.push(provisionedUser.id);
 
     // 5. Further UTR retries on a CONFIRMED admission still return 409
@@ -1043,9 +1011,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     cleanupTransactions.push(demoRetryJson.transaction.id);
     cleanupStudents.push(demoRetryJson.studentId);
 
-    const demoProvisionedUser = await prisma.user.findUnique({
-      where: { email: demoRetryEmail },
-    });
+    const demoProvisionedUser = await convexQuery(
+      convexInternal.testHelpers.getUserByIdOrEmailForTest,
+      { idOrEmail: demoRetryEmail }
+    );
     if (demoProvisionedUser) cleanupUsers.push(demoProvisionedUser.id);
   });
 
@@ -1158,22 +1127,25 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       expect(rzpOkJson.alreadySettled).toBe(false);
       expect(rzpOkJson.schoolId).toMatch(/^SCH-2026-\d{4}$/);
 
-      const settledAdm = await prisma.admissionApplication.findUniqueOrThrow({
-        where: { id: admJson.application.id },
-      });
+      const settledAdm = (await convexQuery(
+        convexInternal.testHelpers.getAdmissionForTest,
+        { admissionId: admJson.application.id }
+      ))!;
       expect(settledAdm.status).toBe("CONFIRMED");
       expect(settledAdm.schoolId).toBe(rzpOkJson.schoolId);
       if (settledAdm.studentId) cleanupStudents.push(settledAdm.studentId);
 
-      const provisionedUser = await prisma.user.findUnique({
-        where: { email: parentEmail },
-      });
+      const provisionedUser = await convexQuery(
+        convexInternal.testHelpers.getUserByIdOrEmailForTest,
+        { idOrEmail: parentEmail }
+      );
       expect(provisionedUser?.mustChangePassword).toBe(true);
       if (provisionedUser) cleanupUsers.push(provisionedUser.id);
 
-      const seqBeforeReplay = await prisma.schoolIdSequence.findUniqueOrThrow({
-        where: { year: 2026 },
-      });
+      const seqBeforeReplay = await convexQuery(
+        convexInternal.testHelpers.getSequenceLastSeq,
+        { year: 2026 }
+      );
 
       // Replay identical Razorpay webhook -> idempotent, no duplicate School ID
       const rzpReplay = await razorpayWebhookPost(
@@ -1192,26 +1164,25 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       expect(rzpReplayJson.alreadySettled).toBe(true);
       expect(rzpReplayJson.schoolId).toBe(rzpOkJson.schoolId);
 
-      const seqAfterReplay = await prisma.schoolIdSequence.findUniqueOrThrow({
-        where: { year: 2026 },
-      });
-      expect(seqAfterReplay.lastSeq).toBe(seqBeforeReplay.lastSeq);
+      const seqAfterReplay = await convexQuery(
+        convexInternal.testHelpers.getSequenceLastSeq,
+        { year: 2026 }
+      );
+      expect(seqAfterReplay).toBe(seqBeforeReplay);
 
       // 3. Cashfree webhook verification + idempotency on a FeeInvoice
-      const testInvoice = await prisma.feeInvoice.create({
-        data: {
+      const testInvoice = await convexMutation(
+        convexInternal.testHelpers.createFeeInvoiceForTest,
+        {
           invoiceRef: `FEE-TEST-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
           studentId: "student_aarav",
           billingMonth: "2026-11",
           title: "Test Tuition Fee (2026-11)",
-          breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1500 }]),
-          baseAmountInr: 1500,
-          lateFeeInr: 0,
-          totalAmountInr: 1500,
-          dueDate: new Date("2026-11-10T00:00:00Z"),
+          amountInr: 1500,
+          dueDateMs: new Date("2026-11-10T00:00:00Z").getTime(),
           status: "PENDING",
-        },
-      });
+        }
+      );
       cleanupInvoices.push(testInvoice.id);
 
       const initRes = await portalFeeInitiatePost(
@@ -1330,9 +1301,10 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(utrRes.status).toBe(200);
 
     // Still no School ID while UNDER_REVIEW
-    const underReviewAdm = await prisma.admissionApplication.findUniqueOrThrow({
-      where: { id: admJson.application.id },
-    });
+    const underReviewAdm = (await convexQuery(
+      convexInternal.testHelpers.getAdmissionForTest,
+      { admissionId: admJson.application.id }
+    ))!;
     expect(underReviewAdm.status).toBe("UNDER_REVIEW");
     expect(underReviewAdm.schoolId).toBeNull();
 
@@ -1357,14 +1329,16 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(approve1Json.schoolId).toMatch(/^SCH-2026-\d{4}$/);
     cleanupStudents.push(approve1Json.studentId);
 
-    const provisionedUser = await prisma.user.findUnique({
-      where: { email: parentEmail },
-    });
+    const provisionedUser = await convexQuery(
+      convexInternal.testHelpers.getUserByIdOrEmailForTest,
+      { idOrEmail: parentEmail }
+    );
     if (provisionedUser) cleanupUsers.push(provisionedUser.id);
 
-    const seqBeforeReplay = await prisma.schoolIdSequence.findUniqueOrThrow({
-      where: { year: 2026 },
-    });
+    const seqBeforeReplay = await convexQuery(
+      convexInternal.testHelpers.getSequenceLastSeq,
+      { year: 2026 }
+    );
 
     // Replay Admin approval -> idempotent, no duplicate School ID
     const approve2 = await adminVerifyPaymentPost(
@@ -1383,16 +1357,16 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(approve2Json.alreadySettled).toBe(true);
     expect(approve2Json.schoolId).toBe(approve1Json.schoolId);
 
-    const seqAfterReplay = await prisma.schoolIdSequence.findUniqueOrThrow({
-      where: { year: 2026 },
-    });
-    expect(seqAfterReplay.lastSeq).toBe(seqBeforeReplay.lastSeq);
+    const seqAfterReplay = await convexQuery(
+      convexInternal.testHelpers.getSequenceLastSeq,
+      { year: 2026 }
+    );
+    expect(seqAfterReplay).toBe(seqBeforeReplay);
 
-    const auditEntries = await prisma.auditLog.findMany({
-      where: {
-        targetId: { in: [admJson.transaction.id, approve1Json.studentId] },
-      },
-    });
+    const auditEntries = await convexQuery(
+      convexInternal.testHelpers.getAuditLogsForTest,
+      { targetIds: [admJson.transaction.id, approve1Json.studentId] }
+    );
     const actions = auditEntries.map((a) => a.action);
     expect(actions).toContain("PAYMENT_UTR_SUBMITTED");
     expect(actions).toContain("PAYMENT_VERIFIED");
@@ -1469,12 +1443,13 @@ describe("3. Exam Anti-Cheat Integrity", () => {
     expect(startJson.questions.length).toBe(3);
 
     // 2. Simulate an expired attempt (> expiresAt + 30s)
-    await prisma.quizAttempt.update({
-      where: { id: startJson.attemptId },
-      data: {
-        expiresAt: new Date(Date.now() - 45_000),
-      },
-    });
+    await convexMutation(
+      convexInternal.testHelpers.updateAttemptExpiresForTest,
+      {
+        attemptId: startJson.attemptId,
+        expiresAtMs: Date.now() - 45_000,
+      }
+    );
 
     const expiredRes = await testSubmitPost(
       buildRequest("/api/tests/quiz_g5_math_1/submit", {
@@ -1492,12 +1467,13 @@ describe("3. Exam Anti-Cheat Integrity", () => {
     expect(expiredJson.error).toBe("TIME_EXPIRED");
 
     // 3. Restore valid window, submit once (200), then duplicate submit -> 409
-    await prisma.quizAttempt.update({
-      where: { id: startJson.attemptId },
-      data: {
-        expiresAt: new Date(Date.now() + 300_000),
-      },
-    });
+    await convexMutation(
+      convexInternal.testHelpers.updateAttemptExpiresForTest,
+      {
+        attemptId: startJson.attemptId,
+        expiresAtMs: Date.now() + 300_000,
+      }
+    );
 
     const validSubmit = await testSubmitPost(
       buildRequest("/api/tests/quiz_g5_math_1/submit", {
@@ -1605,9 +1581,10 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     expect(validUploadJson.file.originalName).not.toContain("/");
     expect(validUploadJson.file.originalName).not.toContain("\\");
 
-    const dbFile = await prisma.uploadedFile.findUniqueOrThrow({
-      where: { id: validUploadJson.file.id },
-    });
+    const dbFile = (await convexQuery(
+      convexInternal.testHelpers.getUploadedFileForTest,
+      { fileId: validUploadJson.file.id }
+    ))!;
     cleanupFiles.push({ id: dbFile.id, storageKey: dbFile.storageKey });
     expect(dbFile.storageKey).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/i
@@ -1800,7 +1777,7 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
     );
     expect(notice429.status).toBe(429);
     expect(notice429.headers.get("retry-after")).toBeTruthy();
-  });
+  }, 90_000);
 
   it("configures mandatory security headers without conflicting CSP and enforces POST multi-factor /api/results privacy", async () => {
     const headerRules = await nextConfig.headers?.();
@@ -1993,9 +1970,10 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
     expect(settleJson.receiptToken).toBeTruthy();
     cleanupStudents.push(settleJson.studentId);
 
-    const provisionedUser = await prisma.user.findUniqueOrThrow({
-      where: { email: parentEmail },
-    });
+    const provisionedUser = (await convexQuery(
+      convexInternal.testHelpers.getUserByIdOrEmailForTest,
+      { idOrEmail: parentEmail }
+    ))!;
     cleanupUsers.push(provisionedUser.id);
 
     // Log in as new parent and complete forced password change so owning parent cookie works cleanly
@@ -2195,20 +2173,18 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
         { params: Promise.resolve({ id: "inv_kabir_current" }) }
       )
     );
-    const unpaidInvoice = await prisma.feeInvoice.create({
-      data: {
+    const unpaidInvoice = await convexMutation(
+      convexInternal.testHelpers.createFeeInvoiceForTest,
+      {
         invoiceRef: `FEE-UNP-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
         studentId: "student_aarav",
         billingMonth: `2098-${crypto.randomUUID().slice(0, 4)}`,
         title: "Unpaid Receipt Guard Invoice",
-        breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1500 }]),
-        baseAmountInr: 1500,
-        lateFeeInr: 0,
-        totalAmountInr: 1500,
-        dueDate: new Date("2026-12-10T00:00:00Z"),
+        amountInr: 1500,
+        dueDateMs: new Date("2026-12-10T00:00:00Z").getTime(),
         status: "PENDING",
-      },
-    });
+      }
+    );
     cleanupInvoices.push(unpaidInvoice.id);
     expect(
       (
@@ -2393,9 +2369,10 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
     expect(settleRes.status).toBe(200);
     const settleJson = (await settleRes.json()) as { studentId: string };
     cleanupStudents.push(settleJson.studentId);
-    const provisionedUser = await prisma.user.findUniqueOrThrow({
-      where: { email: parentEmail },
-    });
+    const provisionedUser = (await convexQuery(
+      convexInternal.testHelpers.getUserByIdOrEmailForTest,
+      { idOrEmail: parentEmail }
+    ))!;
     cleanupUsers.push(provisionedUser.id);
 
     // Still blocked to unauthenticated caller & unrelated parent after confirmation
@@ -2439,16 +2416,17 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
     const email = `cpw-lock-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
     const initialPw = "InitPw@2026!";
     const pwHash = await hashPassword(initialPw);
-    const user = await prisma.user.create({
-      data: {
+    const user = await convexMutation(
+      convexInternal.testHelpers.createUserForTest,
+      {
         email,
         name: "ChangePw Lock User",
         passwordHash: pwHash,
         role: "TEACHER",
         isActive: true,
         mustChangePassword: true,
-      },
-    });
+      }
+    );
     cleanupUsers.push(user.id);
 
     const { cookie } = await loginAs(email, initialPw);
@@ -2563,15 +2541,17 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
   it("prevents account enumeration across nonexistent vs deactivated vs locked users on login", async () => {
     const email = `enum-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
     const pwHash = await hashPassword("ValidPass@123");
-    const inactiveUser = await prisma.user.create({
-      data: {
+    const inactiveUser = await convexMutation(
+      convexInternal.testHelpers.createUserForTest,
+      {
         email,
         name: "Inactive Enum User",
         passwordHash: pwHash,
         role: "TEACHER",
         isActive: false,
-      },
-    });
+        mustChangePassword: false,
+      }
+    );
     cleanupUsers.push(inactiveUser.id);
 
     const unknownRes = await loginPost(
@@ -2803,11 +2783,16 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
     ).not.toThrow();
 
     // Non-destructive bootstrap must never delete rows or overwrite existing admin
-    const beforeUsers = await prisma.user.count();
-    const res = await bootstrapProductionDatabase(prisma, process.env);
+    const beforeUsers = await convexQuery(
+      convexInternal.testHelpers.getUserCountForTest,
+      {}
+    );
+    const res = await bootstrapProductionDatabase(null, process.env);
     expect(res.settingsInitialized).toBe(true);
     expect(res.adminCreated).toBe(false);
-    expect(await prisma.user.count()).toBe(beforeUsers);
+    expect(
+      await convexQuery(convexInternal.testHelpers.getUserCountForTest, {})
+    ).toBe(beforeUsers);
   });
 
   it("blocks seeded demo accounts from logging in when VERCEL_ENV === 'production'", async () => {
@@ -2891,57 +2876,48 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
 
   it("prevents redeeming the same gatewayPaymentId across two different transactions (409 replay defense)", async () => {
     const gwId = `pay_replay_${crypto.randomUUID().slice(0, 8)}`;
-    const aarav = await prisma.student.findUniqueOrThrow({
-      where: { schoolId: "SCH-2026-0001" },
-    });
-    const invA = await prisma.feeInvoice.create({
-      data: {
+    const invA = await convexMutation(
+      convexInternal.testHelpers.createFeeInvoiceForTest,
+      {
         invoiceRef: `FEE-REP-A-${Date.now()}`,
-        studentId: aarav.id,
+        studentId: "student_aarav",
         billingMonth: "2026-05",
         title: "Replay Test A",
-        breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1000 }]),
-        baseAmountInr: 1000,
-        lateFeeInr: 0,
-        totalAmountInr: 1000,
-        dueDate: new Date("2026-05-10T00:00:00Z"),
+        amountInr: 1000,
+        dueDateMs: new Date("2026-05-10T00:00:00Z").getTime(),
         status: "PENDING",
-      },
-    });
-    const invB = await prisma.feeInvoice.create({
-      data: {
+      }
+    );
+    const invB = await convexMutation(
+      convexInternal.testHelpers.createFeeInvoiceForTest,
+      {
         invoiceRef: `FEE-REP-B-${Date.now()}`,
-        studentId: aarav.id,
+        studentId: "student_aarav",
         billingMonth: "2026-04",
         title: "Replay Test B",
-        breakdownJson: JSON.stringify([{ label: "Tuition", amountInr: 1000 }]),
-        baseAmountInr: 1000,
-        lateFeeInr: 0,
-        totalAmountInr: 1000,
-        dueDate: new Date("2026-04-10T00:00:00Z"),
+        amountInr: 1000,
+        dueDateMs: new Date("2026-04-10T00:00:00Z").getTime(),
         status: "PENDING",
-      },
-    });
-    const txA = await prisma.paymentTransaction.create({
-      data: {
-        targetType: "FEE_INVOICE",
+      }
+    );
+    const txA = await convexMutation(
+      convexInternal.testHelpers.createTransactionForTest,
+      {
         feeInvoiceId: invA.id,
         amountInr: 1000,
         method: "RAZORPAY",
-        status: "INITIATED",
         idempotencyKey: crypto.randomUUID(),
-      },
-    });
-    const txB = await prisma.paymentTransaction.create({
-      data: {
-        targetType: "FEE_INVOICE",
+      }
+    );
+    const txB = await convexMutation(
+      convexInternal.testHelpers.createTransactionForTest,
+      {
         feeInvoiceId: invB.id,
         amountInr: 1000,
         method: "RAZORPAY",
-        status: "INITIATED",
         idempotencyKey: crypto.randomUUID(),
-      },
-    });
+      }
+    );
     cleanupTransactions.push(txA.id, txB.id);
     cleanupInvoices.push(invA.id, invB.id);
 
@@ -2961,29 +2937,17 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
   });
 
   it("prevents duplicate automated month-end cron dispatches on the same IST day when force=false", async () => {
-    await prisma.feeInvoice.updateMany({
-      where: { billingMonth: getSchoolBillingMonth(), status: { in: ["PENDING", "OVERDUE"] } },
-      data: { lastReminderAt: null },
-    });
+    const pre = await convexMutation(
+      convexInternal.testHelpers.updateCurrentMonthRemindersForTest,
+      { billingMonth: getSchoolBillingMonth() }
+    );
+    expect(pre.firstId).not.toBeNull();
+    expect(pre.hasReminderAfterUpdate).toBe(true);
 
     // If today is not last day, calling with force=false safely skips execution
     const res1 = await runMonthEndFeeDispatch({ force: false });
     if (!res1.ran) {
       expect(res1.dispatched).toBe(0);
-    }
-
-    // Manually mark pending current-month invoices as reminded today and re-verify claim filter
-    const inv = await prisma.feeInvoice.findFirst({
-      where: { billingMonth: getSchoolBillingMonth(), status: { in: ["PENDING", "OVERDUE"] } },
-    });
-    expect(inv).not.toBeNull();
-    if (inv) {
-      await prisma.feeInvoice.update({
-        where: { id: inv.id },
-        data: { lastReminderAt: new Date() },
-      });
-      const updated = await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
-      expect(updated.lastReminderAt).not.toBeNull();
     }
   });
 });

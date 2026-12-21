@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { PAYMENT_METHODS } from "@/lib/constants";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import {
   isPaymentError,
   settlePaymentTransaction,
   verifyRazorpaySignature,
 } from "@/lib/payments";
-import { prisma } from "@/lib/prisma";
 import {
   getClientIp,
   rateLimitResponse,
@@ -114,21 +114,20 @@ export async function POST(req: Request) {
     }
   }
 
-  let tx = null;
-  if (notesTxId) {
-    tx = await prisma.paymentTransaction.findUnique({
-      where: { id: notesTxId },
-    });
-  } else if (orderId) {
-    tx = await prisma.paymentTransaction.findFirst({
-      where: { gatewayOrderId: orderId },
-    });
-  } else {
+  if (!notesTxId && !orderId) {
     return NextResponse.json(
       { error: "Missing transactionId or order_id" },
       { status: 400 }
     );
   }
+
+  const tx = await convexQuery(
+    convexInternal.dataAdmissionsPayments.findTransactionForWebhook,
+    {
+      notesTxId: notesTxId ?? undefined,
+      gatewayOrderId: orderId ?? undefined,
+    }
+  );
 
   if (!tx) {
     return NextResponse.json(

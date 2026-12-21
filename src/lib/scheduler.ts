@@ -1,10 +1,10 @@
 import { recordAuditLog } from "@/lib/audit";
+import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import {
-  AUDIT_ACTIONS,
-  INVOICE_STATUSES,
-  ROLES,
-  STUDENT_STATUSES,
-} from "@/lib/constants";
+  convexInternal,
+  convexMutation,
+  convexQuery,
+} from "@/lib/convex-server";
 import {
   computeSchoolDueDateForMonth,
   getSchoolBillingMonth,
@@ -12,10 +12,9 @@ import {
   isSchoolLastDayOfMonth,
 } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { buildUpiPaymentData } from "@/lib/upi";
 import { billingMonthSchema } from "@/lib/validators";
-import { FeeBreakdownItem, sendMonthlyFeeNotice } from "@/lib/whatsapp";
+import { sendMonthlyFeeNotice } from "@/lib/whatsapp";
 
 export function isLastDayOfMonth(date = new Date()): boolean {
   return isSchoolLastDayOfMonth(date);
@@ -27,22 +26,6 @@ function getCurrentBillingMonth(date = new Date()): string {
 
 function computeDueDateForMonth(billingMonth: string, monthlyDueDay: number): Date {
   return computeSchoolDueDateForMonth(billingMonth, monthlyDueDay);
-}
-
-function parseBreakdownItems(rawJson: string): FeeBreakdownItem[] {
-  try {
-    const parsed = JSON.parse(rawJson) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is FeeBreakdownItem =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof (item as { label?: unknown }).label === "string" &&
-        typeof (item as { amountInr?: unknown }).amountInr === "number"
-    );
-  } catch {
-    return [];
-  }
 }
 
 export interface RunMonthEndFeeDispatchInput {
@@ -84,161 +67,33 @@ export async function runMonthEndFeeDispatch(
   }
 
   const env = getEnv();
-  const settings = await prisma.schoolSettings.findUnique({
-    where: { id: "default" },
-  });
-
-  const schoolName = settings?.schoolName ?? env.SCHOOL_NAME;
-  const upiId = settings?.upiId ?? env.SCHOOL_UPI_ID;
-  const payeeName = settings?.payeeName ?? env.SCHOOL_PAYEE_NAME;
-  const lateFeePerDay = settings?.lateFeePerDay ?? 20;
-  const monthlyDueDay = settings?.monthlyDueDay ?? 10;
+  const currentSettings = await convexQuery(
+    convexInternal.dataCore.getPublicContextData,
+    {}
+  );
+  const monthlyDueDay = currentSettings.settings?.monthlyDueDay ?? 10;
+  const lateFeePerDay = currentSettings.settings?.lateFeePerDay ?? 20;
   const defaultDueDate = computeDueDateForMonth(billingMonth, monthlyDueDay);
-
-  // 1. Ensure every ACTIVE student has a FeeInvoice for billingMonth
-  const activeStudents = await prisma.student.findMany({
-    where: { status: STUDENT_STATUSES.ACTIVE },
-    include: { schoolClass: true },
-  });
-
-  const existingInvoices = await prisma.feeInvoice.findMany({
-    where: { billingMonth },
-    select: { studentId: true },
-  });
-  const existingStudentIds = new Set(existingInvoices.map((i) => i.studentId));
-
-  let createdInvoices = 0;
-  const compactMonth = billingMonth.replace("-", "");
-
-  for (const student of activeStudents) {
-    if (existingStudentIds.has(student.id)) continue;
-
-    const baseAmountInr = student.schoolClass.monthlyFeeInr;
-    const breakdown: FeeBreakdownItem[] = [
-      {
-        label: `Tuition Fee (${student.schoolClass.displayName})`,
-        amountInr: baseAmountInr,
-      },
-    ];
-    const invoiceRef = `FEE-${compactMonth}-${student.schoolId}`;
-
-    try {
-      await prisma.feeInvoice.create({
-        data: {
-          invoiceRef,
-          studentId: student.id,
-          billingMonth,
-          title: `Monthly Tuition Fee (${billingMonth})`,
-          breakdownJson: JSON.stringify(breakdown),
-          baseAmountInr,
-          lateFeeInr: 0,
-          totalAmountInr: baseAmountInr,
-          dueDate: defaultDueDate,
-          status:
-            now > defaultDueDate
-              ? INVOICE_STATUSES.OVERDUE
-              : INVOICE_STATUSES.PENDING,
-        },
-      });
-      createdInvoices += 1;
-    } catch {
-      // Ignore unique constraint race if concurrent run created it
-    }
-  }
-
-  // 2. Apply overdue status & late fees on unpaid PENDING/OVERDUE invoices past dueDate
-  const candidateInvoices = await prisma.feeInvoice.findMany({
-    where: {
-      billingMonth,
-      status: { in: [INVOICE_STATUSES.PENDING, INVOICE_STATUSES.OVERDUE] },
-    },
-    include: {
-      student: true,
-    },
-  });
-
-  let updatedOverdue = 0;
-
-  for (const inv of candidateInvoices) {
-    if (now > inv.dueDate) {
-      const daysOverdue = Math.max(
-        1,
-        Math.floor((now.getTime() - inv.dueDate.getTime()) / 86_400_000)
-      );
-      const computedLateFee = daysOverdue * Math.max(0, lateFeePerDay);
-      const computedTotal = inv.baseAmountInr + computedLateFee;
-
-      if (
-        inv.status !== INVOICE_STATUSES.OVERDUE ||
-        inv.lateFeeInr !== computedLateFee ||
-        inv.totalAmountInr !== computedTotal
-      ) {
-        const baseItems = parseBreakdownItems(inv.breakdownJson).filter(
-          (item) => item.label !== "Late Fee"
-        );
-        if (computedLateFee > 0) {
-          baseItems.push({ label: "Late Fee", amountInr: computedLateFee });
-        }
-
-        await prisma.feeInvoice.update({
-          where: { id: inv.id },
-          data: {
-            status: INVOICE_STATUSES.OVERDUE,
-            lateFeeInr: computedLateFee,
-            totalAmountInr: computedTotal,
-            breakdownJson: JSON.stringify(baseItems),
-          },
-        });
-        updatedOverdue += 1;
-      }
-    }
-  }
-
-  // 3. Re-fetch all PENDING / OVERDUE invoices for billingMonth and dispatch WhatsApp notices
-  const unpaidInvoices = await prisma.feeInvoice.findMany({
-    where: {
-      billingMonth,
-      status: { in: [INVOICE_STATUSES.PENDING, INVOICE_STATUSES.OVERDUE] },
-    },
-    include: {
-      student: true,
-    },
-  });
-
-  let dispatched = 0;
-  let skipped = 0;
   const istDayStart = getSchoolDayStartUtc(now);
 
-  for (const invoice of unpaidInvoices) {
-    if (invoice.student.status !== STUDENT_STATUSES.ACTIVE) {
-      skipped += 1;
-      continue;
+  const sweep = await convexMutation(
+    convexInternal.dataAdmin.prepareMonthEndSweep,
+    {
+      billingMonth,
+      monthLabel: billingMonth,
+      dueDateMs: defaultDueDate.getTime(),
+      dayStartMs: istDayStart.getTime(),
+      defaultLateFeePerDay: lateFeePerDay,
+      force: Boolean(input.force),
     }
+  );
 
-    if (!input.force) {
-      // Idempotent same-day cron claim prevents duplicate notices on retries/concurrent runs
-      const claimed = await prisma.feeInvoice.updateMany({
-        where: {
-          id: invoice.id,
-          status: { in: [INVOICE_STATUSES.PENDING, INVOICE_STATUSES.OVERDUE] },
-          OR: [
-            { lastReminderAt: null },
-            { lastReminderAt: { lt: istDayStart } },
-          ],
-        },
-        data: { lastReminderAt: now },
-      });
-      if (claimed.count === 0) {
-        skipped += 1;
-        continue;
-      }
-    } else {
-      await prisma.feeInvoice.update({
-        where: { id: invoice.id },
-        data: { lastReminderAt: now },
-      });
-    }
+  const schoolName = sweep.settings?.schoolName ?? env.SCHOOL_NAME;
+  const upiId = sweep.settings?.upiId ?? env.SCHOOL_UPI_ID;
+  const payeeName = sweep.settings?.payeeName ?? env.SCHOOL_PAYEE_NAME;
 
+  let dispatched = 0;
+  for (const invoice of sweep.invoices) {
     const upi = await buildUpiPaymentData({
       upiId,
       payeeName,
@@ -252,7 +107,7 @@ export async function runMonthEndFeeDispatch(
       studentName: invoice.student.name,
       schoolId: invoice.student.schoolId,
       billingMonth,
-      breakdown: invoice.breakdownJson,
+      breakdown: invoice.breakdownItems,
       totalAmountInr: invoice.totalAmountInr,
       dueDate: invoice.dueDate,
       qrImageDataUrl: upi.qrDataUrl,
@@ -273,10 +128,10 @@ export async function runMonthEndFeeDispatch(
     details: {
       billingMonth,
       force: Boolean(input.force),
-      createdInvoices,
-      updatedOverdue,
+      createdInvoices: sweep.createdInvoices,
+      updatedOverdue: sweep.updatedOverdue,
       dispatched,
-      skipped,
+      skipped: sweep.skipped,
     },
     req: input.req ?? null,
   });
@@ -285,9 +140,9 @@ export async function runMonthEndFeeDispatch(
     ran: true,
     isLastDayOfMonth: lastDay,
     billingMonth,
-    createdInvoices,
-    updatedOverdue,
+    createdInvoices: sweep.createdInvoices,
+    updatedOverdue: sweep.updatedOverdue,
     dispatched,
-    skipped,
+    skipped: sweep.skipped,
   };
 }

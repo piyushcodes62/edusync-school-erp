@@ -2,22 +2,18 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
+import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import {
-  ADMISSION_STATUSES,
-  AUDIT_ACTIONS,
-  INVOICE_STATUSES,
-  PAYMENT_STATUSES,
-  PAYMENT_TARGET_TYPES,
-  ROLES,
-} from "@/lib/constants";
+  convexInternal,
+  convexMutation,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
-import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import {
-  PaymentError,
   isPaymentError,
   settlePaymentTransaction,
 } from "@/lib/payments";
-import { prisma, withSqliteRetry } from "@/lib/prisma";
+import { adminMutationLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import { idParamSchema } from "@/lib/validators";
 
 const verifyPaymentSchema = z
@@ -88,97 +84,18 @@ export async function POST(
       });
     }
 
-    // REJECT path
-    const rejectionReason = reason && reason.length > 0 ? reason : "Payment verification rejected by administrator";
-    const now = new Date();
+    const rejectionReason =
+      reason && reason.length > 0
+        ? reason
+        : "Payment verification rejected by administrator";
 
-    const updatedTx = await withSqliteRetry(() =>
-      prisma.$transaction(async (txClient) => {
-        const existingTx = await txClient.paymentTransaction.findUnique({
-          where: { id: transactionId },
-        });
-
-        if (!existingTx) {
-          throw new PaymentError(404, "Payment transaction not found");
-        }
-
-        if (existingTx.status === PAYMENT_STATUSES.PAID) {
-          throw new PaymentError(
-            409,
-            "Cannot reject a transaction that is already paid"
-          );
-        }
-
-        if (
-          existingTx.status !== PAYMENT_STATUSES.UNDER_REVIEW &&
-          existingTx.status !== PAYMENT_STATUSES.INITIATED
-        ) {
-          throw new PaymentError(
-            409,
-            "Transaction cannot be rejected in its current state"
-          );
-        }
-
-        const updatedCount = await txClient.paymentTransaction.updateMany({
-          where: {
-            id: transactionId,
-            status: {
-              in: [PAYMENT_STATUSES.UNDER_REVIEW, PAYMENT_STATUSES.INITIATED],
-            },
-          },
-          data: {
-            status: PAYMENT_STATUSES.REJECTED,
-            rejectionReason,
-            verifiedByUserId: auth.user.id,
-            verifiedAt: now,
-          },
-        });
-
-        if (updatedCount.count === 0) {
-          throw new PaymentError(
-            409,
-            "Payment transaction state changed concurrently"
-          );
-        }
-
-        if (
-          existingTx.targetType === PAYMENT_TARGET_TYPES.ADMISSION &&
-          existingTx.admissionId
-        ) {
-          await txClient.admissionApplication.updateMany({
-            where: {
-              id: existingTx.admissionId,
-              status: {
-                in: [
-                  ADMISSION_STATUSES.UNDER_REVIEW,
-                  ADMISSION_STATUSES.PENDING_PAYMENT,
-                ],
-              },
-            },
-            data: {
-              status: ADMISSION_STATUSES.PENDING_PAYMENT,
-              rejectionReason,
-            },
-          });
-        } else if (
-          existingTx.targetType === PAYMENT_TARGET_TYPES.FEE_INVOICE &&
-          existingTx.feeInvoiceId
-        ) {
-          await txClient.feeInvoice.updateMany({
-            where: {
-              id: existingTx.feeInvoiceId,
-              status: INVOICE_STATUSES.UNDER_REVIEW,
-            },
-            data: {
-              status: INVOICE_STATUSES.PENDING,
-            },
-          });
-        }
-
-        return txClient.paymentTransaction.findUniqueOrThrow({
-          where: { id: transactionId },
-        });
-      })
+    const updatedTx = await convexMutation(
+      convexInternal.dataAdmissionsPayments.rejectTransactionAtomic,
+      {
+        transactionId,
+        reason: rejectionReason,
+        verifiedByUserId: auth.user.id,
+      }
     );
 
     await recordAuditLog({
@@ -209,6 +126,10 @@ export async function POST(
         { status: err.status }
       );
     }
-    throw err;
+    const mapped = mapConvexError(err);
+    return NextResponse.json(
+      { error: mapped.message, code: mapped.code },
+      { status: mapped.status }
+    );
   }
 }

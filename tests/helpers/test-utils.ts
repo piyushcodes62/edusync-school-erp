@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { POST as loginPost } from "@/app/api/auth/login/route";
 import { resetAuthRevocationStores } from "@/lib/auth";
 import { ADMISSION_ACCESS_COOKIE_NAME } from "@/lib/constants";
-import { prisma } from "@/lib/prisma";
+import { convexInternal, convexMutation } from "@/lib/convex-server";
 import { resetRateLimiter } from "@/lib/rate-limit";
 
 let ipCounter = 10;
@@ -157,28 +157,7 @@ export function signCashfreePayload(
 
 export async function resetSeedBaselineState(): Promise<void> {
   resetAuthRevocationStores();
-  await prisma.schoolSettings.updateMany({
-    where: { id: "default" },
-    data: { requireDobForResults: true },
-  });
-  await prisma.user.updateMany({
-    where: {
-      email: {
-        in: [
-          "admin@edusync.school",
-          "anita.sharma@edusync.school",
-          "rahul.verma@edusync.school",
-          "parent.aarav@edusync.school",
-          "parent.diya@edusync.school",
-          "parent.kabir@edusync.school",
-        ],
-      },
-    },
-    data: {
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      isActive: true,
-      mustChangePassword: false,
-    },
+  await convexMutation(convexInternal.seedDev.resetDevBaselineState, {
+    allowDevReset: true,
   });
 }

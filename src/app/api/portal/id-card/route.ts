@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { ROLES } from "@/lib/constants";
+import {
+  convexInternal,
+  convexQuery,
+  mapConvexError,
+} from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateStudentIdCardPdf } from "@/lib/pdf";
-import { prisma } from "@/lib/prisma";
-import {
-  authorizationErrorResponse,
-  getOwnedStudentOrThrow,
-  isAuthorizationError,
-} from "@/lib/rbac";
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
@@ -17,22 +16,35 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const studentId = url.searchParams.get("studentId") || undefined;
-    const student = await getOwnedStudentOrThrow(auth.user, studentId);
-
-    const settings = await prisma.schoolSettings.findUnique({
-      where: { id: "default" },
-    });
-
-    const pdfBytes = await generateStudentIdCardPdf(
-      student,
-      student.schoolClass,
+    const data = await convexQuery(
+      convexInternal.dataPortal.getPortalIdCardData,
       {
-        schoolName: settings?.schoolName ?? getEnv().SCHOOL_NAME,
-        schoolCode: settings?.schoolCode ?? "SCH",
+        userId: auth.user.id,
+        studentId,
       }
     );
 
-    const safeSchoolId = student.schoolId.replace(/[^A-Za-z0-9_-]/g, "");
+    const pdfBytes = await generateStudentIdCardPdf(
+      {
+        schoolId: data.student.schoolId,
+        name: data.student.name,
+        dob: data.student.dob,
+        gender: data.student.gender,
+        parentName: data.student.parentName,
+        parentWhatsapp: data.student.parentWhatsapp,
+        admittedAt: data.student.admittedAt,
+      },
+      {
+        displayName: data.student.classDisplayName,
+        academicYear: data.student.academicYear,
+      },
+      {
+        schoolName: data.settings?.schoolName ?? getEnv().SCHOOL_NAME,
+        schoolCode: data.settings?.schoolCode ?? "SCH",
+      }
+    );
+
+    const safeSchoolId = data.student.schoolId.replace(/[^A-Za-z0-9_-]/g, "");
 
     return new NextResponse(Buffer.from(pdfBytes), {
       status: 200,
@@ -44,13 +56,10 @@ export async function GET(req: Request) {
       },
     });
   } catch (err) {
-    if (isAuthorizationError(err)) {
-      return authorizationErrorResponse(err);
-    }
-    console.error("GET /api/portal/id-card error:", err);
+    const mapped = mapConvexError(err);
     return NextResponse.json(
-      { error: "Failed to generate student ID card" },
-      { status: 500 }
+      { error: mapped.message },
+      { status: mapped.status }
     );
   }
 }

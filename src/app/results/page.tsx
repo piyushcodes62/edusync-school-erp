@@ -2,8 +2,8 @@ import React from "react";
 import { Navbar } from "@/components/ui/Navbar";
 import { Footer } from "@/components/ui/Footer";
 import { getPublicSchoolContext } from "@/components/ui/server-context";
+import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { isDemoPaymentsEnabled } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
 import { computePublicTermRef } from "@/lib/public-results";
 import { ResultsLookup } from "./ResultsLookup";
 
@@ -12,15 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function ResultsPage() {
   const [ctx, rawTerms] = await Promise.all([
     getPublicSchoolContext(),
-    prisma.examTerm.findMany({
-      where: { isActive: true },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        name: true,
-        academicYear: true,
-      },
-    }),
+    convexQuery(convexInternal.dataPortal.getActiveTermsList, {}),
   ]);
 
   const terms = rawTerms.map((t) => ({
