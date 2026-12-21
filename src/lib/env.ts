@@ -18,6 +18,8 @@ const envSchema = z.object({
   CASHFREE_WEBHOOK_SECRET: z.string().optional().default(""),
   UPSTASH_REDIS_REST_URL: z.string().optional().default(""),
   UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(""),
+  KV_REST_API_URL: z.string().optional().default(""),
+  KV_REST_API_TOKEN: z.string().optional().default(""),
   BLOB_READ_WRITE_TOKEN: z.string().optional().default(""),
   BLOB_STORE_ID: z.string().optional().default(""),
   WHATSAPP_TOKEN: z.string().optional().default(""),
@@ -54,8 +56,12 @@ export function getEnv(): Env {
     UPLOAD_STORAGE_DIR: process.env.UPLOAD_STORAGE_DIR || "./storage/uploads",
     RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET ?? "",
     CASHFREE_WEBHOOK_SECRET: process.env.CASHFREE_WEBHOOK_SECRET ?? "",
-    UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL ?? "",
-    UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN ?? "",
+    UPSTASH_REDIS_REST_URL:
+      process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "",
+    UPSTASH_REDIS_REST_TOKEN:
+      process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "",
+    KV_REST_API_URL: process.env.KV_REST_API_URL ?? "",
+    KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN ?? "",
     BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN ?? "",
     BLOB_STORE_ID: process.env.BLOB_STORE_ID ?? "",
     WHATSAPP_TOKEN: process.env.WHATSAPP_TOKEN ?? "",
