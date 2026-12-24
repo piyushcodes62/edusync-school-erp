@@ -32,7 +32,7 @@ webServerEnv.no_proxy = "localhost,127.0.0.1";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  outputDir: path.join(os.tmpdir(), "edusync-playwright-results"),
+  outputDir: path.join(os.tmpdir(), "skolora-playwright-results"),
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
@@ -46,7 +46,7 @@ export default defineConfig({
       "html",
       {
         open: "never",
-        outputFolder: path.join(os.tmpdir(), "edusync-playwright-report"),
+        outputFolder: path.join(os.tmpdir(), "skolora-playwright-report"),
       },
     ],
   ],

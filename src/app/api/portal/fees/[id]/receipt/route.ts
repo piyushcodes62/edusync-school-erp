@@ -8,6 +8,7 @@ import {
 } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateFeeReceiptPdf } from "@/lib/pdf";
+import { pdfLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import { getOwnedStudentOrThrow } from "@/lib/rbac";
 
 export async function GET(
@@ -16,6 +17,9 @@ export async function GET(
 ) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
   if (!auth.ok) return auth.response;
+
+  const pdfLimit = await pdfLimiter.check(`pdf-fee-receipt:${auth.user.id}`);
+  if (!pdfLimit.allowed) return rateLimitResponse(pdfLimit);
 
   try {
     const { id } = await context.params;

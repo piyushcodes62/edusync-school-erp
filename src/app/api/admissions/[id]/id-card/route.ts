@@ -4,12 +4,16 @@ import { ADMISSION_STATUSES, ROLES } from "@/lib/constants";
 import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateStudentIdCardPdf } from "@/lib/pdf";
+import { getClientIp, pdfLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import { idParamSchema } from "@/lib/validators";
 
 export async function GET(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const pdfLimit = await pdfLimiter.check(`pdf-adm-id:${getClientIp(req)}`);
+  if (!pdfLimit.allowed) return rateLimitResponse(pdfLimit);
+
   const { id } = await context.params;
   const parsedId = idParamSchema.safeParse(id);
   if (!parsedId.success) {

@@ -75,12 +75,12 @@ export const NOTICE_AUDIENCES = {
 } as const;
 
 export const DEMO_RESERVED_EMAILS: readonly string[] = [
-  "admin@edusync.school",
-  "anita.sharma@edusync.school",
-  "rahul.verma@edusync.school",
-  "parent.aarav@edusync.school",
-  "parent.diya@edusync.school",
-  "parent.kabir@edusync.school",
+  "admin@skolora.school",
+  "anita.sharma@skolora.school",
+  "rahul.verma@skolora.school",
+  "parent.aarav@skolora.school",
+  "parent.diya@skolora.school",
+  "parent.kabir@skolora.school",
 ];
 
 export const MAX_PAGINATION_LIMIT = 100;

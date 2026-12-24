@@ -814,7 +814,7 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
               required
               value={tEmail}
               onChange={(e) => setTEmail(e.target.value)}
-              placeholder="Email (teacher@edusync.school)"
+              placeholder="Email (teacher@skolora.school)"
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             />
             <input

@@ -4,6 +4,7 @@ import { ROLES } from "@/lib/constants";
 import { convexInternal, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateStudentIdCardPdf } from "@/lib/pdf";
+import { pdfLimiter, rateLimitResponse } from "@/lib/rate-limit";
 import { idParamSchema } from "@/lib/validators";
 
 export async function GET(
@@ -12,6 +13,9 @@ export async function GET(
 ) {
   const auth = await requireAuth(req, [ROLES.ADMIN]);
   if (!auth.ok) return auth.response;
+
+  const pdfLimit = await pdfLimiter.check(`pdf-admin-id:${auth.user.id}`);
+  if (!pdfLimit.allowed) return rateLimitResponse(pdfLimit);
 
   const rawParams = await context.params;
   const parsedId = idParamSchema.safeParse(rawParams.id);

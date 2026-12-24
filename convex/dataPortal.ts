@@ -174,7 +174,7 @@ export const getPortalOverviewData = internalQuery({
       }));
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       student: {
         id: student._id,
         schoolId: student.schoolId,
@@ -879,7 +879,7 @@ export const getPortalResultsData = internalQuery({
     });
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       student: {
         id: student._id,
         schoolId: student.schoolId,

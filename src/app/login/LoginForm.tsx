@@ -177,7 +177,7 @@ export function LoginForm({
                     autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="admin@edusync.school or SCH-2026-0001"
+                    placeholder="admin@skolora.school or SCH-2026-0001"
                     className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
                   />
                   <p className="mt-1.5 text-xs text-slate-500">

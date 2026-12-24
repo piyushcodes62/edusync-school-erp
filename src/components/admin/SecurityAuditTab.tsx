@@ -2,18 +2,18 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Copy,
   Eye,
+  KeyRound,
   Lock,
   RefreshCw,
   ScrollText,
-  ShieldAlert,
   ShieldCheck,
   Unlock,
 } from "lucide-react";
 import { extractApiError, formatDateTime } from "./format";
 import {
   AuditLogItem,
-  SchoolSettingsItem,
   SecurityUserItem,
 } from "./types";
 
@@ -40,6 +40,7 @@ const AUDIT_ACTION_OPTIONS = [
   "WHATSAPP_BROADCAST",
   "WHATSAPP_RETRY",
   "USER_LOCK_UPDATED",
+  "USER_PASSWORD_RESET",
   "TEACHER_CREATED",
   "TEACHER_UPDATED",
   "ATTENDANCE_SAVED",
@@ -63,14 +64,16 @@ export default function SecurityAuditTab({
   currentAdminId,
   onNotify,
 }: SecurityAuditTabProps) {
-  const [requireDobForResults, setRequireDobForResults] = useState(false);
-  const [togglingDob, setTogglingDob] = useState(false);
-
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [users, setUsers] = useState<SecurityUserItem[]>([]);
   const [actionFilter, setActionFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [lockingUserId, setLockingUserId] = useState<string | null>(null);
+  const [resettingUserId, setResettingUserId] = useState<string | null>(null);
+  const [tempResetBanner, setTempResetBanner] = useState<{
+    email: string;
+    tempPassword: string;
+  } | null>(null);
 
   const fetchSecurityData = useCallback(async () => {
     setLoading(true);
@@ -79,12 +82,9 @@ export default function SecurityAuditTab({
       params.set("limit", "150");
       if (actionFilter) params.set("action", actionFilter);
 
-      const [auditRes, settingsRes] = await Promise.all([
-        fetch(`/api/admin/audit-logs?${params.toString()}`, {
-          cache: "no-store",
-        }),
-        fetch("/api/admin/settings", { cache: "no-store" }),
-      ]);
+      const auditRes = await fetch(`/api/admin/audit-logs?${params.toString()}`, {
+        cache: "no-store",
+      });
 
       if (auditRes.ok) {
         const j = (await auditRes.json()) as {
@@ -95,13 +95,6 @@ export default function SecurityAuditTab({
         setUsers(j.users ?? []);
       } else {
         onNotify("error", await extractApiError(auditRes));
-      }
-
-      if (settingsRes.ok) {
-        const s = (await settingsRes.json()) as {
-          settings: SchoolSettingsItem;
-        };
-        setRequireDobForResults(Boolean(s.settings?.requireDobForResults));
       }
     } catch {
       onNotify("error", "Failed to load security & audit records");
@@ -114,29 +107,27 @@ export default function SecurityAuditTab({
     void fetchSecurityData();
   }, [fetchSecurityData]);
 
-  const handleToggleRequireDob = async () => {
-    const nextValue = !requireDobForResults;
-    setTogglingDob(true);
+  const handleResetUserPassword = async (user: SecurityUserItem) => {
+    setResettingUserId(user.id);
     try {
-      const res = await fetch("/api/admin/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requireDobForResults: nextValue }),
+      const res = await fetch(`/api/admin/users/${user.id}/reset-password`, {
+        method: "POST",
       });
       if (!res.ok) {
         onNotify("error", await extractApiError(res));
         return;
       }
-      setRequireDobForResults(nextValue);
+      const data = (await res.json()) as { tempPassword: string };
+      setTempResetBanner({ email: user.email, tempPassword: data.tempPassword });
       onNotify(
         "success",
-        `Public result DOB verification ${nextValue ? "enabled" : "disabled"}`
+        `Temporary password issued for ${user.email}. All previous sessions were revoked.`
       );
       await fetchSecurityData();
     } catch {
-      onNotify("error", "Failed to update result privacy setting");
+      onNotify("error", "Failed to reset user password");
     } finally {
-      setTogglingDob(false);
+      setResettingUserId(null);
     }
   };
 
@@ -171,50 +162,72 @@ export default function SecurityAuditTab({
 
   return (
     <div className="space-y-8">
-      {/* Privacy Toggle Card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      {/* Public Results Privacy Enforcement Notice */}
+      <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <span className="rounded-xl bg-indigo-50 p-2.5 text-indigo-600">
+            <span className="rounded-xl bg-emerald-100 p-2.5 text-emerald-700">
               <Eye className="h-5 w-5" />
             </span>
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Public Results Privacy Control (REQUIRE_DOB_FOR_RESULTS)
+                Public Results Privacy Enforcement
               </h2>
-              <p className="mt-0.5 text-sm text-slate-500">
-                When enabled, <code>/results</code> requires both School ID and
-                matching Student Date of Birth before displaying marksheets.
+              <p className="mt-0.5 text-sm text-slate-600">
+                Multi-factor verification (School ID + Date of Birth + Parent
+                Mobile Last-4 via <code>POST /api/results</code>) is always
+                enforced to protect student privacy.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={requireDobForResults}
-            disabled={togglingDob}
-            onClick={() => void handleToggleRequireDob()}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm transition disabled:opacity-50 ${
-              requireDobForResults
-                ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                : "border border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200"
-            }`}
-          >
-            {requireDobForResults ? (
-              <>
-                <ShieldCheck className="h-4 w-4" />
-                DOB Verification: ON
-              </>
-            ) : (
-              <>
-                <ShieldAlert className="h-4 w-4" />
-                DOB Verification: OFF
-              </>
-            )}
-          </button>
+          <span className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm">
+            <ShieldCheck className="h-4 w-4" />
+            Enforced (Read-Only)
+          </span>
         </div>
       </section>
+
+      {tempResetBanner && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-amber-900">
+                One-Time Temporary Password for {tempResetBanner.email}
+              </p>
+              <p className="mt-0.5 text-xs text-amber-800">
+                Shown once only and never stored in logs or WhatsApp history.
+                The user must change it on first login.
+              </p>
+              <code className="mt-2 inline-block rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-mono text-sm font-bold text-slate-900">
+                {tempResetBanner.tempPassword}
+              </code>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(
+                    tempResetBanner.tempPassword
+                  );
+                  onNotify("success", "Temporary password copied to clipboard.");
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => setTempResetBanner(null)}
+                className="rounded-xl px-3 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* User Account Lock / Unlock Table */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -282,28 +295,41 @@ export default function SecurityAuditTab({
                       {formatDateTime(u.lastLoginAt)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={isBusy || (isSelf && !isLocked)}
-                        onClick={() => void handleToggleUserLock(u, isLocked)}
-                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${
-                          isLocked
-                            ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                            : "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                        }`}
-                      >
-                        {isLocked ? (
-                          <>
-                            <Unlock className="h-3.5 w-3.5" />
-                            Unlock
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="h-3.5 w-3.5" />
-                            Lock
-                          </>
+                      <div className="inline-flex items-center gap-2">
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            disabled={resettingUserId === u.id}
+                            onClick={() => void handleResetUserPassword(u)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Reset PW
+                          </button>
                         )}
-                      </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || (isSelf && !isLocked)}
+                          onClick={() => void handleToggleUserLock(u, isLocked)}
+                          className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${
+                            isLocked
+                              ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                              : "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                          }`}
+                        >
+                          {isLocked ? (
+                            <>
+                              <Unlock className="h-3.5 w-3.5" />
+                              Unlock
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="h-3.5 w-3.5" />
+                              Lock
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

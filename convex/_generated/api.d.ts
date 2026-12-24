@@ -32,6 +32,7 @@ import type * as teacher from "../teacher.js";
 import type * as testHelpers from "../testHelpers.js";
 import type * as tests from "../tests.js";
 import type * as whatsapp from "../whatsapp.js";
+import type * as whatsappQueue from "../whatsappQueue.js";
 
 import type {
   ApiFromModules,
@@ -64,6 +65,7 @@ declare const fullApi: ApiFromModules<{
   testHelpers: typeof testHelpers;
   tests: typeof tests;
   whatsapp: typeof whatsapp;
+  whatsappQueue: typeof whatsappQueue;
 }>;
 
 /**

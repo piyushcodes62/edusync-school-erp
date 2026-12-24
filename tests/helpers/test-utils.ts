@@ -83,11 +83,11 @@ export function extractSessionCookie(res: Response | NextResponse): string {
   if (!setCookie) {
     throw new Error("Expected set-cookie header on login response");
   }
-  const match = setCookie.match(/edusync_session=([^;]+)/);
+  const match = setCookie.match(/skolora_session=([^;]+)/);
   if (!match) {
-    throw new Error(`edusync_session cookie missing in: ${setCookie}`);
+    throw new Error(`skolora_session cookie missing in: ${setCookie}`);
   }
-  return `edusync_session=${match[1]}`;
+  return `skolora_session=${match[1]}`;
 }
 
 export function extractAdmissionCookie(res: Response | NextResponse): string {
@@ -125,7 +125,7 @@ export async function loginAs(
   };
 }
 
-export function createValidPdfBytes(text = "EduSync PDF"): Uint8Array<ArrayBuffer> {
+export function createValidPdfBytes(text = "Skolora PDF"): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(`%PDF-1.4\n% ${text}\n%%EOF\n`);
 }
 

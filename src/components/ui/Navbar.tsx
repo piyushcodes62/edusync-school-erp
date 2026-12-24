@@ -25,7 +25,7 @@ function getDashboardHref(role: string): string {
 }
 
 export function Navbar({
-  schoolName = "EduSync Academy",
+  schoolName = "Skolora Academy",
   user = null,
 }: {
   schoolName?: string;
@@ -58,7 +58,7 @@ export function Navbar({
               {schoolName}
             </span>
             <span className="block text-[11px] font-medium uppercase tracking-wider text-indigo-700">
-              EduSync ERP
+              Skolora ERP
             </span>
           </div>
         </Link>

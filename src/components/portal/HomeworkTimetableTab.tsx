@@ -39,7 +39,7 @@ export function HomeworkTimetableTab({ studentId }: { studentId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const storageKey = `edusync_hw_checked_${studentId}`;
+  const storageKey = `skolora_hw_checked_${studentId}`;
 
   useEffect(() => {
     try {

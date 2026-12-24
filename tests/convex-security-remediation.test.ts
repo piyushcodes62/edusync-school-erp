@@ -15,7 +15,7 @@ import {
   validateBackupPayload,
 } from "../scripts/migrate-prisma-to-convex";
 
-describe("EduSync Convex Security Remediation Suite", () => {
+describe("Skolora Convex Security Remediation Suite", () => {
   it("starts and validates getEnv() without obsolete DATABASE_URL", () => {
     const prevDbUrl = process.env.DATABASE_URL;
     const prevSession = process.env.SESSION_SECRET;
@@ -64,7 +64,7 @@ describe("EduSync Convex Security Remediation Suite", () => {
     const prevKid = process.env.CONVEX_JWT_KEY_ID;
     try {
       process.env.CONVEX_JWT_PRIVATE_KEY = privatePem;
-      process.env.CONVEX_JWT_ISSUER = "https://edusync.test.local";
+      process.env.CONVEX_JWT_ISSUER = "https://skolora.test.local";
       process.env.CONVEX_JWT_KEY_ID = "test-kid-1";
 
       expect(hasConvexJwtSigningConfig()).toBe(true);
@@ -87,8 +87,8 @@ describe("EduSync Convex Security Remediation Suite", () => {
 
       const jwks = createLocalJWKSet({ keys: jwksJson.keys as never });
       const { payload } = await jwtVerify(token!, jwks, {
-        issuer: "https://edusync.test.local",
-        audience: "edusync-convex",
+        issuer: "https://skolora.test.local",
+        audience: "skolora-convex",
         algorithms: ["RS256"],
       });
       expect(payload.sub).toBe("usr_test_admin");
@@ -99,12 +99,12 @@ describe("EduSync Convex Security Remediation Suite", () => {
       await expect(
         jwtVerify(token!, jwks, {
           issuer: "https://attacker.example",
-          audience: "edusync-convex",
+          audience: "skolora-convex",
         })
       ).rejects.toThrow();
       await expect(
         jwtVerify(token!, jwks, {
-          issuer: "https://edusync.test.local",
+          issuer: "https://skolora.test.local",
           audience: "wrong-aud",
         })
       ).rejects.toThrow();

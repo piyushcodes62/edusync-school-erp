@@ -40,12 +40,13 @@ const EXPECTED_TABLES = [
 ] as const;
 
 describe("Convex Schema, Security Parity & Safe Migration Tooling", () => {
-  it("defines all 25 Prisma domain tables inside convex/schema.ts", () => {
+  it("defines all 25 Prisma domain tables plus revokedTokens inside convex/schema.ts", () => {
     const schemaTables = Object.keys(schema.tables);
     for (const table of EXPECTED_TABLES) {
       expect(schemaTables).toContain(table);
     }
-    expect(schemaTables.length).toBe(EXPECTED_TABLES.length);
+    expect(schemaTables).toContain("revokedTokens");
+    expect(schemaTables.length).toBe(EXPECTED_TABLES.length + 1);
   });
 
   it("keeps demo reserved email lists synchronized and enforces Free-plan query pagination bounds", () => {

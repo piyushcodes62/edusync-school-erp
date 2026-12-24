@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 
 export function Footer({
-  schoolName = "EduSync Academy",
+  schoolName = "Skolora Academy",
 }: {
   schoolName?: string;
 }) {
@@ -19,7 +19,7 @@ export function Footer({
             </p>
             <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              Powered by EduSync ERP · Security-Hardened Academic & Fee Platform
+              Powered by Skolora ERP · Security-Hardened Academic & Fee Platform
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-600">

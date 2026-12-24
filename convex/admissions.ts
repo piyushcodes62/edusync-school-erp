@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { internalMutation, mutation, query } from "./lib/server";
+import { internalMutation, internalQuery } from "./lib/server";
 import { requireAdmin } from "./lib/rbac";
 import {
   ADMISSION_STATUSES,
@@ -10,7 +10,7 @@ import {
   ROLES,
 } from "./constants";
 
-export const listApplications = query({
+export const listApplications = internalQuery({
   args: {
     status: v.optional(v.string()),
     paginationOpts: paginationOptsValidator,
@@ -356,7 +356,7 @@ export const settlePaymentAtomic = internalMutation({
   },
 });
 
-export const rejectTransaction = mutation({
+export const rejectTransaction = internalMutation({
   args: {
     transactionId: v.id("paymentTransactions"),
     reason: v.string(),

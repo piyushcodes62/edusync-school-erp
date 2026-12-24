@@ -7,12 +7,12 @@ import {
 import { emailSchema, passwordSchema } from "./validators";
 
 export const DEMO_SEED_EMAILS: readonly string[] = [
-  "admin@edusync.school",
-  "anita.sharma@edusync.school",
-  "rahul.verma@edusync.school",
-  "parent.aarav@edusync.school",
-  "parent.diya@edusync.school",
-  "parent.kabir@edusync.school",
+  "admin@skolora.school",
+  "anita.sharma@skolora.school",
+  "rahul.verma@skolora.school",
+  "parent.aarav@skolora.school",
+  "parent.diya@skolora.school",
+  "parent.kabir@skolora.school",
 ];
 
 export const FORBIDDEN_DEMO_PASSWORDS: readonly string[] = [
@@ -47,9 +47,9 @@ export function assertSafeDevSeedEnvironment(
     );
   }
 
-  if (env.EDUSYNC_DEV_SEED !== "true") {
+  if (env.SKOLORA_DEV_SEED !== "true") {
     throw new Error(
-      "REFUSED: Set EDUSYNC_DEV_SEED=true in local development to run destructive demo seeding. For production setup, run 'npm run db:bootstrap:prod'."
+      "REFUSED: Set SKOLORA_DEV_SEED=true in local development to run destructive demo seeding. For production setup, run 'npm run db:bootstrap:prod'."
     );
   }
 
@@ -84,8 +84,8 @@ export async function bootstrapProductionDatabase(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<BootstrapProdResult> {
   void _dbOrNull;
-  const schoolName = (env.SCHOOL_NAME ?? "").trim() || "EduSync Academy";
-  const upiId = (env.SCHOOL_UPI_ID ?? "").trim() || "edusync@upi";
+  const schoolName = (env.SCHOOL_NAME ?? "").trim() || "Skolora Academy";
+  const upiId = (env.SCHOOL_UPI_ID ?? "").trim() || "skolora@upi";
   const payeeName = (env.SCHOOL_PAYEE_NAME ?? "").trim() || schoolName;
 
   const adminStatus = await convexQuery(

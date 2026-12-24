@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { mutation } from "./lib/server";
+import { internalMutation } from "./lib/server";
 import { getOwnedStudentOrThrow, requireAuthenticatedUser } from "./lib/rbac";
 import { QUIZ_ATTEMPT_STATUSES } from "./constants";
 
@@ -8,7 +8,7 @@ const QUIZ_SUBMIT_GRACE_MS = 30_000;
 /**
  * Starts or resumes a timed quiz attempt. Never returns correctOption or explanation.
  */
-export const startQuizAttempt = mutation({
+export const startQuizAttempt = internalMutation({
   args: {
     testId: v.id("quizTests"),
     studentId: v.optional(v.id("students")),
@@ -87,7 +87,7 @@ export const startQuizAttempt = mutation({
   },
 });
 
-export const recordTabSwitch = mutation({
+export const recordTabSwitch = internalMutation({
   args: {
     attemptId: v.id("quizAttempts"),
     studentId: v.optional(v.id("students")),
@@ -111,7 +111,7 @@ export const recordTabSwitch = mutation({
   },
 });
 
-export const submitQuizAttempt = mutation({
+export const submitQuizAttempt = internalMutation({
   args: {
     attemptId: v.id("quizAttempts"),
     studentId: v.optional(v.id("students")),

@@ -153,12 +153,7 @@ export const createAdmissionApplicationTx = internalMutation({
       ) {
         throw new ConvexError({ code: "BAD_REQUEST", message: "Invalid birthCertFileId" });
       }
-      const existingApps = await ctx.db.query("admissionApplications").take(500);
-      if (
-        existingApps.some(
-          (a) => a.birthCertFileId === birthCertDoc!._id || a.photoFileId === birthCertDoc!._id
-        )
-      ) {
+      if (birthCertDoc.linkedAdmissionId) {
         throw new ConvexError({
           code: "CONFLICT",
           message: "birthCertFileId is already linked to another admission application",
@@ -177,12 +172,7 @@ export const createAdmissionApplicationTx = internalMutation({
       ) {
         throw new ConvexError({ code: "BAD_REQUEST", message: "Invalid photoFileId" });
       }
-      const existingApps = await ctx.db.query("admissionApplications").take(500);
-      if (
-        existingApps.some(
-          (a) => a.birthCertFileId === photoDoc!._id || a.photoFileId === photoDoc!._id
-        )
-      ) {
+      if (photoDoc.linkedAdmissionId) {
         throw new ConvexError({
           code: "CONFLICT",
           message: "photoFileId is already linked to another admission application",
@@ -209,6 +199,13 @@ export const createAdmissionApplicationTx = internalMutation({
       createdAt: now,
       updatedAt: now,
     });
+
+    if (birthCertDoc) {
+      await ctx.db.patch(birthCertDoc._id, { linkedAdmissionId: admissionId });
+    }
+    if (photoDoc) {
+      await ctx.db.patch(photoDoc._id, { linkedAdmissionId: admissionId });
+    }
 
     const txId = await ctx.db.insert("paymentTransactions", {
       targetType: PAYMENT_TARGET_TYPES.ADMISSION,

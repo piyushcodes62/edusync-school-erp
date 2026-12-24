@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./lib/server";
+import { internalMutation, internalQuery } from "./lib/server";
 import {
   requireRole,
   requireTeacherClassAccess,
@@ -12,7 +12,7 @@ import {
   computeGrade,
 } from "./constants";
 
-export const getAssignedOverview = query({
+export const getAssignedOverview = internalQuery({
   args: {},
   handler: async (ctx) => {
     const teacher = await requireRole(ctx, [ROLES.TEACHER, ROLES.ADMIN]);
@@ -25,7 +25,7 @@ export const getAssignedOverview = query({
   },
 });
 
-export const saveAttendanceBatch = mutation({
+export const saveAttendanceBatch = internalMutation({
   args: {
     classId: v.id("schoolClasses"),
     date: v.string(),
@@ -101,7 +101,7 @@ export const saveAttendanceBatch = mutation({
   },
 });
 
-export const saveOrPublishMarks = mutation({
+export const saveOrPublishMarks = internalMutation({
   args: {
     classId: v.id("schoolClasses"),
     subjectId: v.id("subjects"),
@@ -196,7 +196,7 @@ export const saveOrPublishMarks = mutation({
   },
 });
 
-export const reviewLeaveApplication = mutation({
+export const reviewLeaveApplication = internalMutation({
   args: {
     leaveId: v.id("leaveApplications"),
     decision: v.union(v.literal(LEAVE_STATUSES.APPROVED), v.literal(LEAVE_STATUSES.REJECTED)),

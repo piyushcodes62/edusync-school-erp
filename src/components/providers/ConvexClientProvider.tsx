@@ -1,22 +1,35 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
 
 const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL?.trim() ?? "";
+const AUTHENTICATED_PREFIXES = ["/admin", "/teacher", "/portal"];
 
 interface CachedToken {
   token: string;
   expiresAtMs: number;
 }
 
-function useEduSyncConvexAuth() {
-  const [isLoading, setIsLoading] = useState(true);
+function useSkoloraConvexAuth() {
+  const pathname = usePathname() ?? "/";
+  const shouldAttemptAuth = AUTHENTICATED_PREFIXES.some((prefix) =>
+    pathname.startsWith(prefix)
+  );
+  const [isLoading, setIsLoading] = useState(shouldAttemptAuth);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const cachedRef = useRef<CachedToken | null>(null);
 
   const fetchAccessToken = useCallback(
     async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+      if (!shouldAttemptAuth) {
+        cachedRef.current = null;
+        setIsAuthenticated(false);
+        setIsLoading(false);
+        return null;
+      }
+
       const now = Date.now();
       if (
         !forceRefreshToken &&
@@ -65,7 +78,7 @@ function useEduSyncConvexAuth() {
         setIsLoading(false);
       }
     },
-    []
+    [shouldAttemptAuth]
   );
 
   useEffect(() => {
@@ -97,7 +110,7 @@ export function ConvexClientProvider({
   }
 
   return (
-    <ConvexProviderWithAuth client={client} useAuth={useEduSyncConvexAuth}>
+    <ConvexProviderWithAuth client={client} useAuth={useSkoloraConvexAuth}>
       {children}
     </ConvexProviderWithAuth>
   );

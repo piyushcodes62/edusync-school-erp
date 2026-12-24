@@ -1,8 +1,8 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./lib/server";
+import { internalMutation, internalQuery } from "./lib/server";
 import { requireAdmin } from "./lib/rbac";
 
-export const getPublicCatalog = query({
+export const getPublicCatalog = internalQuery({
   args: {},
   handler: async (ctx) => {
     const [settings, classes] = await Promise.all([
@@ -14,7 +14,7 @@ export const getPublicCatalog = query({
     ]);
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       classes: classes.map((c) => ({
         _id: c._id,
         name: c.name,
@@ -28,7 +28,7 @@ export const getPublicCatalog = query({
   },
 });
 
-export const getAdminSettings = query({
+export const getAdminSettings = internalQuery({
   args: {},
   handler: async (ctx) => {
     await requireAdmin(ctx);
@@ -39,7 +39,7 @@ export const getAdminSettings = query({
   },
 });
 
-export const updateSettings = mutation({
+export const updateSettings = internalMutation({
   args: {
     schoolName: v.optional(v.string()),
     schoolCode: v.optional(v.string()),
@@ -92,10 +92,10 @@ export const updateSettings = mutation({
     } else {
       await ctx.db.insert("schoolSettings", {
         singletonKey: "default",
-        schoolName: patch.schoolName ?? "EduSync Academy",
+        schoolName: patch.schoolName ?? "Skolora Academy",
         schoolCode: patch.schoolCode ?? "SCH",
-        upiId: patch.upiId ?? "edusync@upi",
-        payeeName: patch.payeeName ?? "EduSync Academy",
+        upiId: patch.upiId ?? "skolora@upi",
+        payeeName: patch.payeeName ?? "Skolora Academy",
         requireDobForResults: patch.requireDobForResults ?? true,
         lateFeePerDay: patch.lateFeePerDay ?? 20,
         monthlyDueDay: patch.monthlyDueDay ?? 10,

@@ -93,31 +93,76 @@ export async function runMonthEndFeeDispatch(
   const payeeName = sweep.settings?.payeeName ?? env.SCHOOL_PAYEE_NAME;
 
   let dispatched = 0;
-  for (const invoice of sweep.invoices) {
-    const upi = await buildUpiPaymentData({
-      upiId,
-      payeeName,
-      amountInr: invoice.totalAmountInr,
-      reference: invoice.invoiceRef,
-    });
+  let queued = 0;
 
-    await sendMonthlyFeeNotice({
-      parentWhatsapp: invoice.student.parentWhatsapp,
-      parentName: invoice.student.parentName,
-      studentName: invoice.student.name,
-      schoolId: invoice.student.schoolId,
-      billingMonth,
-      breakdown: invoice.breakdownItems,
-      totalAmountInr: invoice.totalAmountInr,
-      dueDate: invoice.dueDate,
-      qrImageDataUrl: upi.qrDataUrl,
-      upiDeepLink: upi.upiUri,
-      schoolName,
-      feeInvoiceId: invoice.id,
-    });
+  if (sweep.invoices.length > 15) {
+    // Offload large blasts to Convex background queue to avoid serverless timeouts
+    const queueItems = [];
+    for (const invoice of sweep.invoices) {
+      const upi = await buildUpiPaymentData({
+        upiId,
+        payeeName,
+        amountInr: invoice.totalAmountInr,
+        reference: invoice.invoiceRef,
+      });
+      const dueStr = String(invoice.dueDate).slice(0, 10);
+      const renderedMessage = `Hello ${invoice.student.parentName}, monthly fee notice for ${invoice.student.name} (ID: ${invoice.student.schoolId}) for ${billingMonth}: Total Due ₹${invoice.totalAmountInr}, due by ${dueStr}. Pay via UPI: ${upi.upiUri} - ${schoolName}`;
+      queueItems.push({
+        recipientPhone: invoice.student.parentWhatsapp,
+        recipientName: invoice.student.parentName,
+        templateName: "monthly_fee_upi_notice",
+        templateParams: [
+          invoice.student.parentName,
+          invoice.student.name,
+          invoice.student.schoolId,
+          billingMonth,
+          String(invoice.totalAmountInr),
+          dueStr,
+          upi.upiUri,
+          schoolName,
+        ],
+        renderedMessage,
+        qrImageDataUrl: upi.qrDataUrl,
+        upiDeepLink: upi.upiUri,
+        relatedEntityType: "FeeInvoice",
+        relatedEntityId: invoice.id,
+        feeInvoiceIdToMark: invoice.id,
+      });
+    }
+    const enq = await convexMutation(
+      convexInternal.whatsappQueue.enqueueWhatsAppBatch,
+      { items: queueItems }
+    );
+    queued = enq.queued;
+    dispatched = enq.queued;
+  } else {
+    for (const invoice of sweep.invoices) {
+      const upi = await buildUpiPaymentData({
+        upiId,
+        payeeName,
+        amountInr: invoice.totalAmountInr,
+        reference: invoice.invoiceRef,
+      });
 
-    dispatched += 1;
+      await sendMonthlyFeeNotice({
+        parentWhatsapp: invoice.student.parentWhatsapp,
+        parentName: invoice.student.parentName,
+        studentName: invoice.student.name,
+        schoolId: invoice.student.schoolId,
+        billingMonth,
+        breakdown: invoice.breakdownItems,
+        totalAmountInr: invoice.totalAmountInr,
+        dueDate: invoice.dueDate,
+        qrImageDataUrl: upi.qrDataUrl,
+        upiDeepLink: upi.upiUri,
+        schoolName,
+        feeInvoiceId: invoice.id,
+      });
+
+      dispatched += 1;
+    }
   }
+  void queued;
 
   await recordAuditLog({
     actorUserId: input.actorUserId ?? null,

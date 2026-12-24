@@ -126,14 +126,14 @@ beforeAll(async () => {
   );
   initialSeq2026 = lastSeq ?? 3;
 
-  adminCookie = (await loginAs("admin@edusync.school", "Admin@123456")).cookie;
-  teacher1Cookie = (await loginAs("anita.sharma@edusync.school", "Teacher@1234"))
+  adminCookie = (await loginAs("admin@skolora.school", "Admin@123456")).cookie;
+  teacher1Cookie = (await loginAs("anita.sharma@skolora.school", "Teacher@1234"))
     .cookie;
-  parent1Cookie = (await loginAs("parent.aarav@edusync.school", "Parent@1234"))
+  parent1Cookie = (await loginAs("parent.aarav@skolora.school", "Parent@1234"))
     .cookie;
-  parent2Cookie = (await loginAs("parent.diya@edusync.school", "Parent@1234"))
+  parent2Cookie = (await loginAs("parent.diya@skolora.school", "Parent@1234"))
     .cookie;
-  parent3Cookie = (await loginAs("parent.kabir@edusync.school", "Parent@1234"))
+  parent3Cookie = (await loginAs("parent.kabir@skolora.school", "Parent@1234"))
     .cookie;
 });
 
@@ -416,7 +416,7 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
   });
 
   it("locks account after 5 consecutive failed logins with uniform anti-enumeration 401 and records AUTH_FAILURE + AUTH_LOCKOUT in AuditLog", async () => {
-    const email = `locktest-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const email = `locktest-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const pwHash = await hashPassword("ValidPass@123");
     const user = await convexMutation(
       convexInternal.testHelpers.createUserForTest,
@@ -470,7 +470,7 @@ describe("1. Horizontal & Vertical IDOR / Auth Hardening", () => {
   });
 
   it("blocks protected routes with 403 PASSWORD_CHANGE_REQUIRED when mustChangePassword=true until password is changed, then rotates & revokes old cookie", async () => {
-    const email = `firstlogin-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const email = `firstlogin-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const initialPw = "TempPass@1234";
     const newPw = "UpdatedPass@5678";
     const pwHash = await hashPassword(initialPw);
@@ -541,7 +541,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
           classId: "class_grade5_a",
           parentName: "Tamper Parent",
           parentWhatsapp: "+919822220001",
-          parentEmail: `tamper-${crypto.randomUUID().slice(0, 6)}@edusync.school`,
+          parentEmail: `tamper-${crypto.randomUUID().slice(0, 6)}@skolora.school`,
           address: "10 Test Lane",
           status: "CONFIRMED",
           feeAmountInr: 1,
@@ -562,7 +562,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
           classId: "class_grade5_a",
           parentName: "Legit Parent",
           parentWhatsapp: "+919822220002",
-          parentEmail: `legit-${crypto.randomUUID().slice(0, 6)}@edusync.school`,
+          parentEmail: `legit-${crypto.randomUUID().slice(0, 6)}@skolora.school`,
           address: "12 Test Lane",
         },
       })
@@ -697,7 +697,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
           classId: "class_grade5_a",
           parentName: "Doc Parent One",
           parentWhatsapp: "+919822220011",
-          parentEmail: `doc1-${crypto.randomUUID().slice(0, 6)}@edusync.school`,
+          parentEmail: `doc1-${crypto.randomUUID().slice(0, 6)}@skolora.school`,
           address: "11 Doc Lane",
           birthCertFileId: docFile.id,
           photoFileId: photoFile.id,
@@ -724,7 +724,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
           classId: "class_grade5_a",
           parentName: "Doc Thief",
           parentWhatsapp: "+919822220012",
-          parentEmail: `doc2-${crypto.randomUUID().slice(0, 6)}@edusync.school`,
+          parentEmail: `doc2-${crypto.randomUUID().slice(0, 6)}@skolora.school`,
           address: "12 Doc Lane",
           birthCertFileId: docFile.id,
         },
@@ -742,7 +742,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
           classId: "class_grade5_a",
           parentName: "Photo Thief",
           parentWhatsapp: "+919822220013",
-          parentEmail: `doc3-${crypto.randomUUID().slice(0, 6)}@edusync.school`,
+          parentEmail: `doc3-${crypto.randomUUID().slice(0, 6)}@skolora.school`,
           address: "13 Doc Lane",
           photoFileId: photoFile.id,
         },
@@ -829,7 +829,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
   });
 
   it("allows retrying a rejected admission UTR cleanly via POST /api/payments/utr and approving it without 409", async () => {
-    const parentEmail = `retry-utr-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const parentEmail = `retry-utr-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const admRes = await admissionsPost(
       buildRequest("/api/admissions", {
         method: "POST",
@@ -941,7 +941,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
     expect(postConfirmRetry.status).toBe(409);
 
     // 6. Demo payment retry on a rejected admission transaction settles via fresh transaction
-    const demoRetryEmail = `retry-demo-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const demoRetryEmail = `retry-demo-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const demoAdmRes = await admissionsPost(
       buildRequest("/api/admissions", {
         method: "POST",
@@ -1050,7 +1050,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
       process.env.CASHFREE_WEBHOOK_SECRET = cfSecret;
 
       // Create an admission for Razorpay webhook settlement
-      const parentEmail = `rzp-parent-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+      const parentEmail = `rzp-parent-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
       const admRes = await admissionsPost(
         buildRequest("/api/admissions", {
           method: "POST",
@@ -1262,7 +1262,7 @@ describe("2. Payment Security, Webhooks & Atomic School ID Generation", () => {
   });
 
   it("handles Admin UTR approval idempotently and logs SCHOOL_ID_ISSUED + PAYMENT_VERIFIED in AuditLog", async () => {
-    const parentEmail = `utr-parent-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const parentEmail = `utr-parent-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const admRes = await admissionsPost(
       buildRequest("/api/admissions", {
         method: "POST",
@@ -1632,7 +1632,7 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
         buildRequest("/api/auth/login", {
           method: "POST",
           origin: "https://evil.example",
-          body: { identifier: "admin@edusync.school", password: "Admin@123456" },
+          body: { identifier: "admin@skolora.school", password: "Admin@123456" },
         })
       ),
       admissionsPost(
@@ -1678,7 +1678,7 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
         buildRequest("/api/auth/login", {
           method: "POST",
           ip: loginIp,
-          body: { identifier: "nobody@edusync.school", password: "Password@123" },
+          body: { identifier: "nobody@skolora.school", password: "Password@123" },
         })
       );
       expect(r.status).toBe(401);
@@ -1687,7 +1687,7 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
       buildRequest("/api/auth/login", {
         method: "POST",
         ip: loginIp,
-        body: { identifier: "nobody@edusync.school", password: "Password@123" },
+        body: { identifier: "nobody@skolora.school", password: "Password@123" },
       })
     );
     expect(login429.status).toBe(429);
@@ -1890,7 +1890,7 @@ describe("4. Upload, Input, CSRF, Security Headers & Rate Limiting", () => {
       marks: Array<Record<string, unknown>>;
     };
     const serialized = JSON.stringify(resultJson);
-    expect(serialized).not.toContain("parent.aarav@edusync.school");
+    expect(serialized).not.toContain("parent.aarav@skolora.school");
     expect(serialized).not.toContain("+919811110001");
     expect(serialized).not.toContain("student_aarav");
     expect(resultJson.student.id).toBeUndefined();
@@ -1927,7 +1927,7 @@ async function expectValidPdfResponse(res: Response): Promise<void> {
 describe("5. PDF Generation Authorization & Magic Bytes", () => {
   it("enforces auth/RBAC/token rules and returns valid %PDF- bytes across all 7 PDF endpoints", async () => {
     // Provision and confirm a fresh admission via Demo Pay so we have admissionId, studentId, receiptToken, and owning parent
-    const parentEmail = `pdf-parent-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const parentEmail = `pdf-parent-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const admRes = await admissionsPost(
       buildRequest("/api/admissions", {
         method: "POST",
@@ -2279,7 +2279,7 @@ describe("5. PDF Generation Authorization & Magic Bytes", () => {
 
 describe("6. Additional Hardening Regressions (Admission Access, Change-Password Lockout, Edge IP Rate Limit)", () => {
   it("protects GET /api/admissions/[id] against unauthenticated receiptToken/PII leakage while preserving applicant cookie access", async () => {
-    const parentEmail = `adm-sec-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const parentEmail = `adm-sec-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const admRes = await admissionsPost(
       buildRequest("/api/admissions", {
         method: "POST",
@@ -2413,7 +2413,7 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
   });
 
   it("enforces same-password rejection, brute-force lockout (423), and rate limiting on POST /api/auth/change-password", async () => {
-    const email = `cpw-lock-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const email = `cpw-lock-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const initialPw = "InitPw@2026!";
     const pwHash = await hashPassword(initialPw);
     const user = await convexMutation(
@@ -2485,7 +2485,7 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
         "x-vercel-forwarded-for": `${edgeIp}, 10.0.0.1`,
         "x-forwarded-for": "203.0.113.99",
       },
-      body: { identifier: "nonexistent@edusync.school", password: "WrongPassword!1" },
+      body: { identifier: "nonexistent@skolora.school", password: "WrongPassword!1" },
     });
     expect(getClientIp(req)).toBe(edgeIp);
 
@@ -2500,7 +2500,7 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
             "x-forwarded-for": `203.0.113.${10 + i}`,
           },
           body: {
-            identifier: `nonexistent-${i}@edusync.school`,
+            identifier: `nonexistent-${i}@skolora.school`,
             password: "WrongPassword!1",
           },
         })
@@ -2516,7 +2516,7 @@ describe("6. Additional Hardening Regressions (Admission Access, Change-Password
 
 describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, Replay, Nonce CSP, IST Dates)", () => {
   it("revokes JWT sessions immediately on POST /api/auth/logout and rejects token reuse", async () => {
-    const { cookie } = await loginAs("admin@edusync.school", "Admin@123456");
+    const { cookie } = await loginAs("admin@skolora.school", "Admin@123456");
 
     const beforeRes = await adminSettingsGet(
       buildRequest("/api/admin/settings", { cookie })
@@ -2539,7 +2539,7 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
   });
 
   it("prevents account enumeration across nonexistent vs deactivated vs locked users on login", async () => {
-    const email = `enum-${crypto.randomUUID().slice(0, 8)}@edusync.school`;
+    const email = `enum-${crypto.randomUUID().slice(0, 8)}@skolora.school`;
     const pwHash = await hashPassword("ValidPass@123");
     const inactiveUser = await convexMutation(
       convexInternal.testHelpers.createUserForTest,
@@ -2558,7 +2558,7 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
       buildRequest("/api/auth/login", {
         method: "POST",
         ip: nextTestIp(),
-        body: { identifier: "nobody-here@edusync.school", password: "ValidPass@123" },
+        body: { identifier: "nobody-here@skolora.school", password: "ValidPass@123" },
       })
     );
     const deactivatedRes = await loginPost(
@@ -2574,7 +2574,7 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
     expect(await unknownRes.json()).toEqual(await deactivatedRes.json());
   });
 
-  it("blocks unauthenticated admission UTR/demo settlement without edusync_admission_token cookie and blocks demo pay when VERCEL_ENV === 'production'", async () => {
+  it("blocks unauthenticated admission UTR/demo settlement without skolora_admission_token cookie and blocks demo pay when VERCEL_ENV === 'production'", async () => {
     const admRes = await admissionsPost(
       buildRequest("/api/admissions", {
         method: "POST",
@@ -2585,7 +2585,7 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
           classId: "class_grade5_a",
           parentName: "Token Guard Parent",
           parentWhatsapp: "+919822220088",
-          parentEmail: `tguard-${crypto.randomUUID().slice(0, 8)}@edusync.school`,
+          parentEmail: `tguard-${crypto.randomUUID().slice(0, 8)}@skolora.school`,
           address: "100 Cookie Road",
         },
       })
@@ -2721,7 +2721,7 @@ describe("7. Master Audit Hardening Regressions (Revocation, Anti-Enumeration, R
   });
 
   it("issues per-request nonce CSP in middleware and evaluates dates in Asia/Kolkata IST", () => {
-    const req = new NextRequest("https://edusync.example/login", {
+    const req = new NextRequest("https://skolora.example/login", {
       headers: { "x-forwarded-proto": "https" },
     });
     const res = middleware(req);
@@ -2746,7 +2746,7 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
       assertSafeDevSeedEnvironment({
         NODE_ENV: "production",
         DATABASE_URL: "file:./dev.db",
-        EDUSYNC_DEV_SEED: "true",
+        SKOLORA_DEV_SEED: "true",
       } as unknown as NodeJS.ProcessEnv)
     ).toThrow(/NODE_ENV=production/);
 
@@ -2755,7 +2755,7 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
         NODE_ENV: "development",
         VERCEL_ENV: "production",
         DATABASE_URL: "file:./dev.db",
-        EDUSYNC_DEV_SEED: "true",
+        SKOLORA_DEV_SEED: "true",
       } as unknown as NodeJS.ProcessEnv)
     ).toThrow(/VERCEL_ENV=production/);
 
@@ -2764,13 +2764,13 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
         NODE_ENV: "development",
         DATABASE_URL: "file:./dev.db",
       } as unknown as NodeJS.ProcessEnv)
-    ).toThrow(/EDUSYNC_DEV_SEED=true/);
+    ).toThrow(/SKOLORA_DEV_SEED=true/);
 
     expect(() =>
       assertSafeDevSeedEnvironment({
         NODE_ENV: "development",
         DATABASE_URL: "postgresql://user:pass@ep-prod.neon.tech/neondb",
-        EDUSYNC_DEV_SEED: "true",
+        SKOLORA_DEV_SEED: "true",
       } as unknown as NodeJS.ProcessEnv)
     ).toThrow(/ALLOW_POSTGRES_DEV_SEED/);
 
@@ -2778,7 +2778,7 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
       assertSafeDevSeedEnvironment({
         NODE_ENV: "development",
         DATABASE_URL: "file:./dev.db",
-        EDUSYNC_DEV_SEED: "true",
+        SKOLORA_DEV_SEED: "true",
       } as unknown as NodeJS.ProcessEnv)
     ).not.toThrow();
 
@@ -2804,7 +2804,7 @@ describe("8. Final Production Safeguards, Fail-Closed Rate Limiting & Replay/Cro
           method: "POST",
           ip: nextTestIp(),
           body: {
-            identifier: "admin@edusync.school",
+            identifier: "admin@skolora.school",
             password: "Admin@123456",
           },
         })

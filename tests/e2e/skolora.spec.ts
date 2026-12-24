@@ -63,11 +63,11 @@ async function logoutThroughUi(page: Page) {
   await page.goto("/login");
 }
 
-test.describe.serial("EduSync End-to-End Workflows", () => {
+test.describe.serial("Skolora End-to-End Workflows", () => {
   test("1. Public Admission -> PENDING_PAYMENT -> Demo Pay -> School ID generated + WhatsApp Welcome in Admin Outbox", async ({
     page,
   }) => {
-    const uniqueEmail = `e2e.parent.${Date.now()}@edusync.school`;
+    const uniqueEmail = `e2e.parent.${Date.now()}@skolora.school`;
 
     await page.goto("/admission");
     await expect(
@@ -106,7 +106,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
     expect(generatedSchoolId).toMatch(/^SCH-2026-\d{4}$/);
 
     // Verify WhatsApp Welcome message appears in Admin Outbox
-    await loginThroughUi(page, "admin@edusync.school", "Admin@123456");
+    await loginThroughUi(page, "admin@skolora.school", "Admin@123456");
     await page.waitForURL(/\/admin/);
 
     await page.getByRole("tab", { name: /WhatsApp/i }).click();
@@ -123,7 +123,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
   test("2. Teacher marks student Absent (WhatsApp alert in Outbox) & publishes marks (/results lookup)", async ({
     page,
   }) => {
-    await loginThroughUi(page, "anita.sharma@edusync.school", "Teacher@1234");
+    await loginThroughUi(page, "anita.sharma@skolora.school", "Teacher@1234");
     await page.waitForURL(/\/teacher/);
 
     // Attendance tab is active by default
@@ -179,7 +179,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
     await expect(page.getByText(/PASS/i).first()).toBeVisible();
 
     // Confirm WhatsApp Absent alert is in Admin Outbox
-    await loginThroughUi(page, "admin@edusync.school", "Admin@123456");
+    await loginThroughUi(page, "admin@skolora.school", "Admin@123456");
     await page.waitForURL(/\/admin/);
     await page.getByRole("tab", { name: /WhatsApp/i }).click();
     const absentCard = page
@@ -195,7 +195,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
   test("3. Admin triggers Month-End Fee Blast -> UPI QR fee notice in WhatsApp Outbox", async ({
     page,
   }) => {
-    await loginThroughUi(page, "admin@edusync.school", "Admin@123456");
+    await loginThroughUi(page, "admin@skolora.school", "Admin@123456");
     await page.waitForURL(/\/admin/);
 
     await page.getByRole("tab", { name: /Fees & UPI/i }).click();
@@ -223,7 +223,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
   test("4. Parent opens Module & marks completed, submits Leave (reflected ON_LEAVE in Teacher attendance), and completes timed MCQ Test", async ({
     page,
   }) => {
-    await loginThroughUi(page, "parent.aarav@edusync.school", "Parent@1234");
+    await loginThroughUi(page, "parent.aarav@skolora.school", "Parent@1234");
     await page.waitForURL(/\/portal/);
 
     // 4a. Open /portal/modules and mark a module completed
@@ -296,7 +296,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
     await logoutThroughUi(page);
 
     // 4d. Teacher approves leave and verifies ON_LEAVE pre-fill in Attendance
-    await loginThroughUi(page, "anita.sharma@edusync.school", "Teacher@1234");
+    await loginThroughUi(page, "anita.sharma@skolora.school", "Teacher@1234");
     await page.waitForURL(/\/teacher/);
 
     await page.getByRole("button", { name: /Leave Requests/i }).click();
@@ -334,10 +334,10 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
     const subjectName = `History ${runId}`;
     const subjectCode = `H${shortCode}`;
     const termName = `Final Exam ${runId}`;
-    const teacherEmail = `teacher.${runId}@edusync.school`;
+    const teacherEmail = `teacher.${runId}@skolora.school`;
     const noticeTitle = `E2E PTM Notice ${runId}`;
 
-    await loginThroughUi(page, "admin@edusync.school", "Admin@123456");
+    await loginThroughUi(page, "admin@skolora.school", "Admin@123456");
     await page.waitForURL(/\/admin/);
 
     let dobEnabled = false;
@@ -412,7 +412,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
         .locator('input[placeholder="Full Name"]')
         .fill(`Vikram Teacher ${runId}`);
       await teacherForm
-        .locator('input[placeholder="Email (teacher@edusync.school)"]')
+        .locator('input[placeholder="Email (teacher@skolora.school)"]')
         .fill(teacherEmail);
       await teacherForm
         .locator('input[placeholder="WhatsApp (+9198...)"]')
@@ -493,7 +493,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
       });
       const rahulRow = lockSection
         .locator("tbody tr")
-        .filter({ hasText: "rahul.verma@edusync.school" })
+        .filter({ hasText: "rahul.verma@skolora.school" })
         .first();
       await expect(rahulRow).toBeVisible();
 
@@ -510,7 +510,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
         });
         await loginThroughUi(
           lockedPage,
-          "rahul.verma@edusync.school",
+          "rahul.verma@skolora.school",
           "Teacher@1234"
         );
         await expect(
@@ -616,7 +616,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
   }) => {
     const runId = Date.now();
     const shortId = String(runId).slice(-8);
-    const uniqueEmail = `e2e.utr.${runId}@edusync.school`;
+    const uniqueEmail = `e2e.utr.${runId}@skolora.school`;
     const firstUtr = `UTRREJ${shortId}`;
     const secondUtr = `UTROK${shortId}`;
 
@@ -666,7 +666,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
       await expect(publicPage.getByText("UNDER_REVIEW")).toBeVisible();
 
       // 6b. Admin inspects uploaded documents & rejects initial UTR
-      await loginThroughUi(page, "admin@edusync.school", "Admin@123456");
+      await loginThroughUi(page, "admin@skolora.school", "Admin@123456");
       await page.waitForURL(/\/admin/);
       await page.getByRole("tab", { name: /Admissions/i }).click();
 
@@ -794,7 +794,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
     const quizTitle = `E2E Timed Quiz ${runId}`;
     const hwTitle = `E2E Temp Homework ${runId}`;
 
-    await loginThroughUi(page, "anita.sharma@edusync.school", "Teacher@1234");
+    await loginThroughUi(page, "anita.sharma@skolora.school", "Teacher@1234");
     await page.waitForURL(/\/teacher/);
 
     // 7a. Module Publisher UI
@@ -997,7 +997,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
     const runId = Date.now();
     const feeUtr = `UTRAARAV${String(runId).slice(-8)}`;
 
-    await loginThroughUi(page, "parent.aarav@edusync.school", "Parent@1234");
+    await loginThroughUi(page, "parent.aarav@skolora.school", "Parent@1234");
     await page.waitForURL(/\/portal/);
 
     // 8a. Digital Student ID Card PDF
@@ -1058,7 +1058,7 @@ test.describe.serial("EduSync End-to-End Workflows", () => {
         await adminPage.setExtraHTTPHeaders({
           "x-forwarded-for": nextE2eIp(),
         });
-        await loginThroughUi(adminPage, "admin@edusync.school", "Admin@123456");
+        await loginThroughUi(adminPage, "admin@skolora.school", "Admin@123456");
         await adminPage.waitForURL(/\/admin/);
         await adminPage.getByRole("tab", { name: /Admissions/i }).click();
 

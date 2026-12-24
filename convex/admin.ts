@@ -1,10 +1,10 @@
 import { ConvexError, v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { mutation, query } from "./lib/server";
+import { internalMutation, internalQuery } from "./lib/server";
 import { requireAdmin } from "./lib/rbac";
 import { NOTICE_AUDIENCES, ROLES, clampPageLimit } from "./constants";
 
-export const listStudents = query({
+export const listStudents = internalQuery({
   args: {
     classId: v.optional(v.id("schoolClasses")),
     status: v.optional(v.union(v.literal("ACTIVE"), v.literal("INACTIVE"))),
@@ -24,7 +24,7 @@ export const listStudents = query({
   },
 });
 
-export const listTeachers = query({
+export const listTeachers = internalQuery({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
@@ -48,7 +48,7 @@ export const listTeachers = query({
   },
 });
 
-export const listAuditLogs = query({
+export const listAuditLogs = internalQuery({
   args: {
     action: v.optional(v.string()),
     paginationOpts: paginationOptsValidator,
@@ -69,7 +69,7 @@ export const listAuditLogs = query({
   },
 });
 
-export const createClass = mutation({
+export const createClass = internalMutation({
   args: {
     name: v.string(),
     section: v.string(),
@@ -108,7 +108,7 @@ export const createClass = mutation({
   },
 });
 
-export const createSubject = mutation({
+export const createSubject = internalMutation({
   args: {
     classId: v.id("schoolClasses"),
     name: v.string(),
@@ -139,7 +139,7 @@ export const createSubject = mutation({
   },
 });
 
-export const createExamTerm = mutation({
+export const createExamTerm = internalMutation({
   args: {
     name: v.string(),
     academicYear: v.string(),
@@ -165,7 +165,7 @@ export const createExamTerm = mutation({
   },
 });
 
-export const toggleUserLock = mutation({
+export const toggleUserLock = internalMutation({
   args: {
     userId: v.id("users"),
     locked: v.boolean(),
@@ -202,7 +202,7 @@ export const toggleUserLock = mutation({
   },
 });
 
-export const publishNotice = mutation({
+export const publishNotice = internalMutation({
   args: {
     title: v.string(),
     content: v.string(),

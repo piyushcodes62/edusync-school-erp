@@ -40,6 +40,30 @@ export async function requireAuthenticatedUser(ctx: DbCtx): Promise<Doc<"users">
     });
   }
 
+  const rawIdentity = identity as unknown as { jti?: unknown; iat?: unknown; iatMs?: unknown };
+  const iatMs =
+    typeof rawIdentity.iatMs === "number"
+      ? rawIdentity.iatMs
+      : typeof rawIdentity.iat === "number"
+      ? rawIdentity.iat * 1000
+      : undefined;
+  if (
+    iatMs !== undefined &&
+    user.sessionValidAfterMs !== undefined &&
+    iatMs < user.sessionValidAfterMs
+  ) {
+    throw new ConvexError({ code: "UNAUTHORIZED", message: "Session has been revoked" });
+  }
+  if (typeof rawIdentity.jti === "string" && rawIdentity.jti.trim()) {
+    const revoked = await ctx.db
+      .query("revokedTokens")
+      .withIndex("by_jti", (q) => q.eq("jti", rawIdentity.jti as string))
+      .unique();
+    if (revoked) {
+      throw new ConvexError({ code: "UNAUTHORIZED", message: "Session has been revoked" });
+    }
+  }
+
   return user;
 }
 

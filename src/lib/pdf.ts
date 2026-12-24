@@ -325,7 +325,7 @@ export async function generateAdmissionReceiptPdf(
 
   drawTextSafe(
     page,
-    "This is a system-generated receipt from EduSync School Management System.",
+    "This is a system-generated receipt from Skolora School Management System.",
     {
       x: 50,
       y: 60,
@@ -666,7 +666,7 @@ export async function generateFeeReceiptPdf(
 
   drawTextSafe(
     page,
-    "Status: PAID IN FULL - System-generated receipt via EduSync.",
+    "Status: PAID IN FULL - System-generated receipt via Skolora.",
     {
       x: 50,
       y: 60,
@@ -856,7 +856,7 @@ export async function generateMarksheetPdf(
 
   drawTextSafe(
     page,
-    `Issued on ${formatDateDisplay(new Date())} - EduSync Academic Records`,
+    `Issued on ${formatDateDisplay(new Date())} - Skolora Academic Records`,
     {
       x: 50,
       y: 60,

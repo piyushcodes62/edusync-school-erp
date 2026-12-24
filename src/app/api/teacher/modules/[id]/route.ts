@@ -8,6 +8,7 @@ import {
   mapConvexError,
 } from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
+import { deleteStoredFile } from "@/lib/upload";
 import {
   InvalidVideoUrlError,
   sanitizeText,
@@ -107,10 +108,13 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    await convexMutation(convexInternal.dataTeacher.deleteTeacherModule, {
+    const result = await convexMutation(convexInternal.dataTeacher.deleteTeacherModule, {
       teacherId: auth.user.id,
       moduleId: id,
     });
+    if (result?.deletedStorageKey) {
+      await deleteStoredFile(result.deletedStorageKey);
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     const mapped = mapConvexError(err);

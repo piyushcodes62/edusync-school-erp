@@ -89,7 +89,7 @@ export const getHomePageData = internalQuery({
     const activeCount = activeStudents.filter((s) => s.status === "ACTIVE").length;
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       classes: classes.map((c) => ({
         id: c._id,
         displayName: c.displayName,
@@ -191,7 +191,98 @@ export const loadPrimaryStudentForUser = internalQuery({
   },
 });
 
-export const checkSessionRevocation = internalQuery({
+export const recordRevokedToken = internalMutation({
+  args: {
+    jti: v.string(),
+    userId: v.string(),
+    expiresAtMs: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("revokedTokens")
+      .withIndex("by_jti", (q) => q.eq("jti", args.jti))
+      .unique();
+    if (existing) return { ok: true, alreadyExists: true };
+
+    const user = await resolveDoc(ctx, "users", args.userId);
+    if (!user) return { ok: false, alreadyExists: false };
+
+    await ctx.db.insert("revokedTokens", {
+      jti: args.jti,
+      userId: user._id,
+      expiresAtMs: args.expiresAtMs,
+      createdAt: Date.now(),
+    });
+    return { ok: true, alreadyExists: false };
+  },
+});
+
+export const bumpUserSessionValidAfter = internalMutation({
+  args: {
+    userId: v.string(),
+    validAfterMs: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const user = await resolveDoc(ctx, "users", args.userId);
+    if (!user) return { ok: false };
+    const nextMs = Math.max(user.sessionValidAfterMs ?? 0, args.validAfterMs);
+    await ctx.db.patch(user._id, {
+      sessionValidAfterMs: nextMs,
+      updatedAt: Date.now(),
+    });
+    return { ok: true, sessionValidAfterMs: nextMs };
+  },
+});
+
+export const pruneExpiredRevokedTokens = internalMutation({
+  args: { batchSize: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const limit = Math.min(Math.max(args.batchSize ?? 200, 1), 500);
+    const expired = await ctx.db
+      .query("revokedTokens")
+      .withIndex("by_expires_at", (q) => q.lt("expiresAtMs", now))
+      .take(limit);
+    for (const row of expired) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: expired.length };
+  },
+});
+
+export const findOrphanAdmissionFiles = internalQuery({
+  args: { olderThanMs: v.number(), limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 100, 1), 200);
+    const results: Array<{ id: string; storageKey: string; purpose: string }> = [];
+    for (const purpose of ["ADMISSION_DOC", "ADMISSION_PHOTO"] as const) {
+      const candidates = await ctx.db
+        .query("uploadedFiles")
+        .withIndex("by_purpose_created", (q) =>
+          q.eq("purpose", purpose).lt("createdAt", args.olderThanMs)
+        )
+        .take(limit);
+      for (const f of candidates) {
+        if (!f.ownerStudentId && !f.linkedAdmissionId) {
+          results.push({ id: f._id, storageKey: f.storageKey, purpose: f.purpose });
+        }
+      }
+    }
+    return results.slice(0, limit);
+  },
+});
+
+export const deleteUploadedFileMetadata = internalMutation({
+  args: { fileId: v.string() },
+  handler: async (ctx, args) => {
+    const doc = await resolveDoc(ctx, "uploadedFiles", args.fileId);
+    if (!doc) return { deleted: false };
+    await ctx.db.delete(doc._id);
+    return { deleted: true, storageKey: doc.storageKey };
+  },
+});
+
+export const validateSessionAndLoadUser = internalQuery({
   args: {
     userId: v.string(),
     jti: v.optional(v.string()),
@@ -199,45 +290,70 @@ export const checkSessionRevocation = internalQuery({
   },
   handler: async (ctx, args) => {
     const user = await resolveDoc(ctx, "users", args.userId);
-    const targetIds = new Set<string>([args.userId]);
-    if (user) {
-      targetIds.add(user._id);
-      if (user.legacyId) targetIds.add(user.legacyId);
+    if (!user) {
+      return { valid: false as const, reason: "NOT_FOUND" as const, user: null };
     }
-
+    if (!user.isActive) {
+      return { valid: false as const, reason: "DEACTIVATED" as const, user: null };
+    }
+    if (user.lockedUntil !== undefined && user.lockedUntil > Date.now()) {
+      return { valid: false as const, reason: "LOCKED" as const, user: null };
+    }
+    if (
+      args.iatMs !== undefined &&
+      user.sessionValidAfterMs !== undefined &&
+      args.iatMs < user.sessionValidAfterMs
+    ) {
+      return { valid: false as const, reason: "REVOKED" as const, user: null };
+    }
     if (args.jti) {
-      const logouts = await ctx.db
-        .query("auditLogs")
-        .withIndex("by_action_created", (q) => q.eq("action", "AUTH_LOGOUT"))
-        .order("desc")
-        .take(50);
-      if (
-        logouts.some(
-          (l) =>
-            l.targetEntity === "User" &&
-            l.targetId &&
-            targetIds.has(l.targetId) &&
-            Boolean(l.detailsJson?.includes(args.jti!))
-        )
-      ) {
-        return true;
+      const revoked = await ctx.db
+        .query("revokedTokens")
+        .withIndex("by_jti", (q) => q.eq("jti", args.jti!))
+        .unique();
+      if (revoked) {
+        return { valid: false as const, reason: "REVOKED" as const, user: null };
       }
+    }
+    return {
+      valid: true as const,
+      reason: null,
+      user: {
+        id: user._id,
+        legacyId: user.legacyId ?? null,
+        email: user.email,
+        name: user.name,
+        phone: user.phone ?? null,
+        role: user.role,
+        isActive: user.isActive,
+        mustChangePassword: user.mustChangePassword,
+        lockedUntil: isoOrNull(user.lockedUntil),
+      },
+    };
+  },
+});
+
+export const checkSessionRevocation = internalQuery({
+  args: {
+    userId: v.string(),
+    jti: v.optional(v.string()),
+    iatMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    if (args.jti) {
+      const revoked = await ctx.db
+        .query("revokedTokens")
+        .withIndex("by_jti", (q) => q.eq("jti", args.jti!))
+        .unique();
+      if (revoked) return true;
     }
 
     if (args.iatMs !== undefined) {
-      const pwChanges = await ctx.db
-        .query("auditLogs")
-        .withIndex("by_action_created", (q) =>
-          q.eq("action", "PASSWORD_CHANGED").gt("createdAt", args.iatMs!)
-        )
-        .take(25);
+      const user = await resolveDoc(ctx, "users", args.userId);
       if (
-        pwChanges.some(
-          (l) =>
-            l.targetEntity === "User" &&
-            l.targetId &&
-            targetIds.has(l.targetId)
-        )
+        user &&
+        user.sessionValidAfterMs !== undefined &&
+        args.iatMs < user.sessionValidAfterMs
       ) {
         return true;
       }
@@ -407,6 +523,7 @@ export const changePasswordRecord = internalMutation({
       mustChangePassword: false,
       failedLoginAttempts: 0,
       lockedUntil: undefined,
+      sessionValidAfterMs: now,
       updatedAt: now,
     });
     await ctx.db.insert("auditLogs", {
@@ -646,6 +763,8 @@ export const createWhatsAppLogRecord = internalMutation({
     recipientPhone: v.string(),
     recipientName: v.string(),
     templateName: v.string(),
+    templateParams: v.optional(v.array(v.string())),
+    isRetryable: v.optional(v.boolean()),
     renderedMessage: v.string(),
     qrImageDataUrl: v.optional(v.string()),
     upiDeepLink: v.optional(v.string()),
@@ -701,6 +820,8 @@ export const listWhatsAppLogs = internalQuery({
       recipientPhone: l.recipientPhone,
       recipientName: l.recipientName,
       templateName: l.templateName,
+      templateParams: l.templateParams ?? null,
+      isRetryable: l.isRetryable ?? true,
       renderedMessage: l.renderedMessage,
       qrImageDataUrl: l.qrImageDataUrl ?? null,
       upiDeepLink: l.upiDeepLink ?? null,
@@ -725,6 +846,8 @@ export const getWhatsAppLogById = internalQuery({
       recipientPhone: log.recipientPhone,
       recipientName: log.recipientName,
       templateName: log.templateName,
+      templateParams: log.templateParams ?? null,
+      isRetryable: log.isRetryable ?? true,
       renderedMessage: log.renderedMessage,
       qrImageDataUrl: log.qrImageDataUrl ?? null,
       upiDeepLink: log.upiDeepLink ?? null,

@@ -111,7 +111,7 @@ export const verifyPublicResultLookup = internalQuery({
       .unique();
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       student: {
         schoolId: student.schoolId,
         name: student.name,

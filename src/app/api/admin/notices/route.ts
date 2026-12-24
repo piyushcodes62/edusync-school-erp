@@ -106,16 +106,33 @@ export async function POST(req: Request) {
     let broadcastCount = 0;
 
     if (whatsappBroadcast && res.recipients.length > 0) {
-      for (const recipient of res.recipients) {
-        await sendSchoolAnnouncement({
+      if (res.recipients.length > 15) {
+        const items = res.recipients.map((recipient) => ({
           recipientPhone: recipient.phone,
           recipientName: recipient.name,
-          title: cleanTitle,
-          content: cleanContent,
-          schoolName,
-          noticeId: res.notice.id,
-        });
-        broadcastCount += 1;
+          templateName: "school_announcement",
+          templateParams: [schoolName, cleanTitle, cleanContent],
+          renderedMessage: `[${schoolName}] ${cleanTitle}: ${cleanContent}`,
+          relatedEntityType: "Notice",
+          relatedEntityId: res.notice.id,
+        }));
+        const enq = await convexMutation(
+          convexInternal.whatsappQueue.enqueueWhatsAppBatch,
+          { items }
+        );
+        broadcastCount = enq.queued;
+      } else {
+        for (const recipient of res.recipients) {
+          await sendSchoolAnnouncement({
+            recipientPhone: recipient.phone,
+            recipientName: recipient.name,
+            title: cleanTitle,
+            content: cleanContent,
+            schoolName,
+            noticeId: res.notice.id,
+          });
+          broadcastCount += 1;
+        }
       }
 
       await recordAuditLog({

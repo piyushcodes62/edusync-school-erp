@@ -1,8 +1,8 @@
-# EduSync — Security-Hardened School Management System
+# Skolora — Security-Hardened School Management System
 
-**Live Preview:** https://edusync-academy-portal.vercel.app
+**Live Preview:** https://skolora-portal.vercel.app
 
-EduSync is a full-stack, mobile-responsive School ERP built with Next.js 15 (App Router), React 19, TypeScript (strict mode), **Convex** (`convex/`), and Tailwind CSS. It combines payment-gated online admissions with atomic School ID issuance, dynamic NPCI-compliant UPI QR fee collection, dual-mode WhatsApp parent automation, instant public result lookup, role-based portals, study modules, and server-graded timed MCQ exams.
+Skolora is a full-stack, mobile-responsive School ERP built with Next.js 15 (App Router), React 19, TypeScript (strict mode), **Convex** (`convex/`), and Tailwind CSS. It combines payment-gated online admissions with atomic School ID issuance, dynamic NPCI-compliant UPI QR fee collection, dual-mode WhatsApp parent automation, instant public result lookup, role-based portals, study modules, and server-graded timed MCQ exams.
 
 ---
 
@@ -68,7 +68,7 @@ npm run dev
 ```
 Open http://localhost:3000.
 
-> **Production Safety**: `seedDev:wipeAndSeedFullDevDataset` and `scripts/seed-convex-dev.ts` refuse to execute when `VERCEL_ENV` is set, `NODE_ENV === "production"`, `CONVEX_CLOUD_ENV === "production"`, or `EDUSYNC_DEV_SEED !== "true"`. Never run destructive demo seeds against staging or production deployments. Demo quick-fill credentials on `/login` are restricted to local development (`ENABLE_DEMO_PAYMENTS="true"`).
+> **Production Safety**: `seedDev:wipeAndSeedFullDevDataset` and `scripts/seed-convex-dev.ts` refuse to execute when `VERCEL_ENV` is set, `NODE_ENV === "production"`, `CONVEX_CLOUD_ENV === "production"`, or `SKOLORA_DEV_SEED !== "true"`. Never run destructive demo seeds against staging or production deployments. Demo quick-fill credentials on `/login` are restricted to local development (`ENABLE_DEMO_PAYMENTS="true"`).
 
 ---
 
@@ -109,7 +109,7 @@ npm run test:e2e
 | `SCHOOL_NAME`, `SCHOOL_UPI_ID`, `SCHOOL_PAYEE_NAME` | School branding and NPCI UPI QR payee metadata |
 | `APP_URL` | Base canonical URL used for CSRF origin validation and portal links |
 | `ENABLE_DEMO_PAYMENTS` | Set `"true"` only for local dev/demo testing; strictly disabled in live production |
-| `EDUSYNC_DEV_SEED` | Explicit local opt-in (`"true"`) required before resetting local dev data |
+| `SKOLORA_DEV_SEED` | Explicit local opt-in (`"true"`) required before resetting local dev data |
 | `INITIAL_ADMIN_EMAIL` | Optional email default for `npm run db:bootstrap:prod` (password is entered via hidden interactive prompt) |
 | `UPLOAD_STORAGE_DIR` | Local private upload path outside `public/` |
 | `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID` | Private Vercel Blob store credentials (required in production for file uploads) |
@@ -135,7 +135,7 @@ npx tsx scripts/migrate-prisma-to-convex.ts ./storage/backups/<backup>.json --ch
 
 ## Production Deployment (Vercel + Convex Free Plan)
 
-EduSync uses **Vercel** for the Next.js frontend/API routes and **Convex** (`prod`) for its managed database and server functions (designed for Convex Free Plan limits: 1M function calls/month, 0.5 GB storage, 1 GB bandwidth, S16 concurrency; monitor usage and upgrade before heavy school-wide real-time traffic or large PDF archives).
+Skolora uses **Vercel** for the Next.js frontend/API routes and **Convex** (`prod`) for its managed database and server functions (designed for Convex Free Plan limits: 1M function calls/month, 0.5 GB storage, 1 GB bandwidth, S16 concurrency; monitor usage and upgrade before heavy school-wide real-time traffic or large PDF archives).
 
 1. Configure required production environment variables in Vercel (`NEXT_PUBLIC_CONVEX_URL`, `CONVEX_DEPLOY_KEY` for production, `CONVEX_JWT_ISSUER`, optional `CONVEX_JWT_KEY_ID` / `CONVEX_JWT_PRIVATE_KEY` / `CONVEX_JWT_PUBLIC_JWK`, `SESSION_SECRET`, `CRON_SECRET`, `APP_URL`, `ENABLE_DEMO_PAYMENTS=false`, `UPSTASH_REDIS_REST_URL` / `KV_REST_API_URL`, `UPSTASH_REDIS_REST_TOKEN` / `KV_REST_API_TOKEN`, `BLOB_READ_WRITE_TOKEN`). Do **not** set obsolete `DATABASE_URL` in production.
 2. Deploy Convex functions to Production:

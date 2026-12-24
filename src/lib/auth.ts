@@ -10,7 +10,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
 } from "@/lib/constants";
-import { convexInternal, convexQuery } from "@/lib/convex-server";
+import { convexInternal, convexMutation, convexQuery } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { upstashGet, upstashSetEx } from "@/lib/rate-limit";
 import { passwordSchema } from "@/lib/validators";
@@ -154,21 +154,34 @@ export async function revokeSessionToken(payload: SessionPayload): Promise<void>
   const expiresAt = Date.now() + SESSION_MAX_AGE_SECONDS * 1000;
   if (payload.jti) {
     revokedJtisMemory.set(payload.jti, expiresAt);
-    await upstashSetEx(`revoked_jti:${payload.jti}`, "1", SESSION_MAX_AGE_SECONDS);
+    await Promise.all([
+      upstashSetEx(`revoked_jti:${payload.jti}`, "1", SESSION_MAX_AGE_SECONDS),
+      convexMutation(convexInternal.dataCore.recordRevokedToken, {
+        jti: payload.jti,
+        userId: payload.sub,
+        expiresAtMs: expiresAt,
+      }).catch(() => undefined),
+    ]);
   }
 }
 
 export async function revokeAllUserSessions(userId: string): Promise<void> {
   const nowMs = Date.now();
   revokedUsersBeforeMemory.set(userId, nowMs);
-  await upstashSetEx(
-    `revoked_user_before:${userId}`,
-    String(nowMs),
-    SESSION_MAX_AGE_SECONDS
-  );
+  await Promise.all([
+    upstashSetEx(
+      `revoked_user_before:${userId}`,
+      String(nowMs),
+      SESSION_MAX_AGE_SECONDS
+    ),
+    convexMutation(convexInternal.dataCore.bumpUserSessionValidAfter, {
+      userId,
+      validAfterMs: nowMs,
+    }).catch(() => undefined),
+  ]);
 }
 
-async function isSessionRevoked(payload: SessionPayload): Promise<boolean> {
+async function isRevokedInFastCache(payload: SessionPayload): Promise<boolean> {
   const now = Date.now();
 
   if (payload.jti) {
@@ -194,19 +207,6 @@ async function isSessionRevoked(payload: SessionPayload): Promise<boolean> {
         return true;
       }
     }
-  }
-
-  // Persistent DB check across serverless instances via Convex auditLogs
-  if (payload.jti || payload.iatMs !== undefined) {
-    const revokedInDb = await convexQuery(
-      convexInternal.dataCore.checkSessionRevocation,
-      {
-        userId: payload.sub,
-        jti: payload.jti,
-        iatMs: payload.iatMs,
-      }
-    );
-    if (revokedInDb) return true;
   }
 
   return false;
@@ -358,33 +358,44 @@ async function extractSessionToken(req?: Request): Promise<string | null> {
   }
 }
 
-async function loadActiveUser(userId: string): Promise<{
+async function validateAndLoadActiveUser(payload: SessionPayload): Promise<{
   user: AuthUser | null;
   inactiveOrLocked: boolean;
   reason?: string;
 }> {
-  const row = await convexQuery(convexInternal.dataCore.loadActiveUser, {
-    userId,
-  });
+  if (await isRevokedInFastCache(payload)) {
+    return { user: null, inactiveOrLocked: false, reason: "Unauthorized" };
+  }
 
-  if (!row) {
+  // Single combined Convex round-trip: checks revokedTokens, sessionValidAfterMs, active, locked
+  const result = await convexQuery(
+    convexInternal.dataCore.validateSessionAndLoadUser,
+    {
+      userId: payload.sub,
+      jti: payload.jti,
+      iatMs: payload.iatMs,
+    }
+  );
+
+  if (!result.valid || !result.user) {
+    if (result.reason === "DEACTIVATED") {
+      return {
+        user: null,
+        inactiveOrLocked: true,
+        reason: "Account is deactivated",
+      };
+    }
+    if (result.reason === "LOCKED") {
+      return {
+        user: null,
+        inactiveOrLocked: true,
+        reason: "Account is temporarily locked",
+      };
+    }
     return { user: null, inactiveOrLocked: false };
   }
-  if (!row.isActive) {
-    return {
-      user: null,
-      inactiveOrLocked: true,
-      reason: "Account is deactivated",
-    };
-  }
-  const lockedUntilDate = row.lockedUntil ? new Date(row.lockedUntil) : null;
-  if (lockedUntilDate && lockedUntilDate > new Date()) {
-    return {
-      user: null,
-      inactiveOrLocked: true,
-      reason: "Account is temporarily locked",
-    };
-  }
+
+  const row = result.user;
   if (!ROLE_VALUES.includes(row.role as Role)) {
     return { user: null, inactiveOrLocked: true, reason: "Invalid role" };
   }
@@ -398,7 +409,7 @@ async function loadActiveUser(userId: string): Promise<{
       role: row.role as Role,
       isActive: row.isActive,
       mustChangePassword: row.mustChangePassword,
-      lockedUntil: lockedUntilDate,
+      lockedUntil: row.lockedUntil ? new Date(row.lockedUntil) : null,
     },
     inactiveOrLocked: false,
   };
@@ -408,8 +419,8 @@ export async function getSessionFromCookies(): Promise<AuthUser | null> {
   const token = await extractSessionToken();
   if (!token) return null;
   const payload = await verifySessionToken(token);
-  if (!payload || (await isSessionRevoked(payload))) return null;
-  const { user } = await loadActiveUser(payload.sub);
+  if (!payload) return null;
+  const { user } = await validateAndLoadActiveUser(payload);
   return user;
 }
 
@@ -419,8 +430,8 @@ export async function getSessionUserFromRequest(
   const token = await extractSessionToken(req);
   if (!token) return null;
   const payload = await verifySessionToken(token);
-  if (!payload || (await isSessionRevoked(payload))) return null;
-  const { user } = await loadActiveUser(payload.sub);
+  if (!payload) return null;
+  const { user } = await validateAndLoadActiveUser(payload);
   return user;
 }
 
@@ -450,14 +461,14 @@ export async function requireAuth(
   }
 
   const payload = await verifySessionToken(token);
-  if (!payload || (await isSessionRevoked(payload))) {
+  if (!payload) {
     return {
       ok: false,
       response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
 
-  const { user, inactiveOrLocked, reason } = await loadActiveUser(payload.sub);
+  const { user, inactiveOrLocked, reason } = await validateAndLoadActiveUser(payload);
   if (inactiveOrLocked) {
     return {
       ok: false,

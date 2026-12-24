@@ -158,10 +158,10 @@ export const wipeAndSeedFullDevDataset = internalMutation({
     const now = Date.now();
     await ctx.db.insert("schoolSettings", {
       singletonKey: "default",
-      schoolName: "EduSync Academy",
+      schoolName: "Skolora Academy",
       schoolCode: "SCH",
-      upiId: "edusync@upi",
-      payeeName: "EduSync Academy",
+      upiId: "skolora@upi",
+      payeeName: "Skolora Academy",
       requireDobForResults: true,
       lateFeePerDay: 20,
       monthlyDueDay: 10,
@@ -170,7 +170,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
 
     const adminId = await ctx.db.insert("users", {
       legacyId: "user_admin_1",
-      email: "admin@edusync.school",
+      email: "admin@skolora.school",
       name: "Dr. Meera Krishnan",
       phone: "+919800000001",
       passwordHash: args.adminHash,
@@ -183,7 +183,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
     });
     const teacher1Id = await ctx.db.insert("users", {
       legacyId: "user_teacher_1",
-      email: "anita.sharma@edusync.school",
+      email: "anita.sharma@skolora.school",
       name: "Anita Sharma",
       phone: "+919800000002",
       passwordHash: args.teacherHash,
@@ -196,7 +196,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
     });
     const teacher2Id = await ctx.db.insert("users", {
       legacyId: "user_teacher_2",
-      email: "rahul.verma@edusync.school",
+      email: "rahul.verma@skolora.school",
       name: "Rahul Verma",
       phone: "+919800000003",
       passwordHash: args.teacherHash,
@@ -209,7 +209,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
     });
     const parent1Id = await ctx.db.insert("users", {
       legacyId: "user_parent_1",
-      email: "parent.aarav@edusync.school",
+      email: "parent.aarav@skolora.school",
       name: "Rajesh Patel",
       phone: "+919811110001",
       passwordHash: args.parentHash,
@@ -222,7 +222,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
     });
     const parent2Id = await ctx.db.insert("users", {
       legacyId: "user_parent_2",
-      email: "parent.diya@edusync.school",
+      email: "parent.diya@skolora.school",
       name: "Lakshmi Nair",
       phone: "+919811110002",
       passwordHash: args.parentHash,
@@ -235,7 +235,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
     });
     const parent3Id = await ctx.db.insert("users", {
       legacyId: "user_parent_3",
-      email: "parent.kabir@edusync.school",
+      email: "parent.kabir@skolora.school",
       name: "Vikram Singh",
       phone: "+919811110003",
       passwordHash: args.parentHash,
@@ -344,7 +344,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
       parentUserId: parent1Id,
       parentName: "Rajesh Patel",
       parentWhatsapp: "+919811110001",
-      parentEmail: "parent.aarav@edusync.school",
+      parentEmail: "parent.aarav@skolora.school",
       address: "14 MG Road, Bengaluru 560001",
       status: "ACTIVE",
       admittedAt: now,
@@ -361,7 +361,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
       parentUserId: parent2Id,
       parentName: "Lakshmi Nair",
       parentWhatsapp: "+919811110002",
-      parentEmail: "parent.diya@edusync.school",
+      parentEmail: "parent.diya@skolora.school",
       address: "22 Indiranagar 2nd Stage, Bengaluru 560038",
       status: "ACTIVE",
       admittedAt: now,
@@ -378,7 +378,7 @@ export const wipeAndSeedFullDevDataset = internalMutation({
       parentUserId: parent3Id,
       parentName: "Vikram Singh",
       parentWhatsapp: "+919811110003",
-      parentEmail: "parent.kabir@edusync.school",
+      parentEmail: "parent.kabir@skolora.school",
       address: "9 Koramangala 4th Block, Bengaluru 560034",
       status: "ACTIVE",
       admittedAt: now,

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { unstable_cache } from "next/cache";
 import { Roboto_Condensed } from "next/font/google";
 import { ConvexClientProvider } from "@/components/providers/ConvexClientProvider";
 import { convexInternal, convexQuery } from "@/lib/convex-server";
@@ -11,16 +12,25 @@ const robotoCondensed = Roboto_Condensed({
   display: "swap",
 });
 
+const getCachedSchoolName = unstable_cache(
+  async () => {
+    const ctxData = await convexQuery(
+      convexInternal.dataCore.getPublicContextData,
+      {}
+    );
+    return ctxData.settings?.schoolName ?? null;
+  },
+  ["school-settings-name"],
+  { revalidate: 60, tags: ["school-settings"] }
+);
+
 export async function generateMetadata(): Promise<Metadata> {
   let schoolName = getEnv().SCHOOL_NAME;
   try {
     if (process.env.NEXT_PHASE !== "phase-production-build") {
-      const ctxData = await convexQuery(
-        convexInternal.dataCore.getPublicContextData,
-        {}
-      );
-      if (ctxData.settings?.schoolName) {
-        schoolName = ctxData.settings.schoolName;
+      const cached = await getCachedSchoolName();
+      if (cached) {
+        schoolName = cached;
       }
     }
   } catch {
@@ -29,7 +39,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     title: {
-      default: `${schoolName} — EduSync School ERP`,
+      default: `${schoolName} — Skolora School ERP`,
       template: `%s | ${schoolName}`,
     },
     description:

@@ -10,9 +10,9 @@ const envSchema = z.object({
   CRON_SECRET: z
     .string()
     .min(32, "CRON_SECRET must be at least 32 characters"),
-  SCHOOL_NAME: z.string().min(1).default("EduSync Academy"),
-  SCHOOL_UPI_ID: z.string().min(1).default("edusync@upi"),
-  SCHOOL_PAYEE_NAME: z.string().min(1).default("EduSync Academy"),
+  SCHOOL_NAME: z.string().min(1).default("Skolora Academy"),
+  SCHOOL_UPI_ID: z.string().min(1).default("skolora@upi"),
+  SCHOOL_PAYEE_NAME: z.string().min(1).default("Skolora Academy"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   ENABLE_DEMO_PAYMENTS: z.string().optional().default("false"),
   UPLOAD_STORAGE_DIR: z.string().min(1).default("./storage/uploads"),
@@ -27,6 +27,8 @@ const envSchema = z.object({
   WHATSAPP_TOKEN: z.string().optional().default(""),
   WHATSAPP_PHONE_NUMBER_ID: z.string().optional().default(""),
   WHATSAPP_TEMPLATE_LANG: z.string().optional().default("en"),
+  TURNSTILE_SECRET_KEY: z.string().optional().default(""),
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional().default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -49,9 +51,9 @@ export function getEnv(): Env {
     CRON_SECRET:
       process.env.CRON_SECRET ||
       (isBuildPhase ? BUILD_PLACEHOLDERS.CRON_SECRET : undefined),
-    SCHOOL_NAME: process.env.SCHOOL_NAME || "EduSync Academy",
-    SCHOOL_UPI_ID: process.env.SCHOOL_UPI_ID || "edusync@upi",
-    SCHOOL_PAYEE_NAME: process.env.SCHOOL_PAYEE_NAME || "EduSync Academy",
+    SCHOOL_NAME: process.env.SCHOOL_NAME || "Skolora Academy",
+    SCHOOL_UPI_ID: process.env.SCHOOL_UPI_ID || "skolora@upi",
+    SCHOOL_PAYEE_NAME: process.env.SCHOOL_PAYEE_NAME || "Skolora Academy",
     APP_URL: process.env.APP_URL || "http://localhost:3000",
     ENABLE_DEMO_PAYMENTS: process.env.ENABLE_DEMO_PAYMENTS ?? "false",
     UPLOAD_STORAGE_DIR: process.env.UPLOAD_STORAGE_DIR || "./storage/uploads",
@@ -68,6 +70,9 @@ export function getEnv(): Env {
     WHATSAPP_TOKEN: process.env.WHATSAPP_TOKEN ?? "",
     WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID ?? "",
     WHATSAPP_TEMPLATE_LANG: process.env.WHATSAPP_TEMPLATE_LANG || "en",
+    TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY ?? "",
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY:
+      process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "",
   };
 
   const parsed = envSchema.safeParse(raw);

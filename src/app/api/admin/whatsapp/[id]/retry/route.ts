@@ -5,7 +5,11 @@ import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import { assertSameOrigin } from "@/lib/csrf";
 import { rateLimitResponse, whatsappBlastLimiter } from "@/lib/rate-limit";
 import { idParamSchema } from "@/lib/validators";
-import { WhatsAppLogNotFoundError, retryWhatsAppLog } from "@/lib/whatsapp";
+import {
+  WhatsAppLogNotFoundError,
+  WhatsAppRetryNotAllowedError,
+  retryWhatsAppLog,
+} from "@/lib/whatsapp";
 
 export async function POST(
   req: Request,
@@ -53,6 +57,9 @@ export async function POST(
   } catch (err) {
     if (err instanceof WhatsAppLogNotFoundError) {
       return NextResponse.json({ error: err.message }, { status: 404 });
+    }
+    if (err instanceof WhatsAppRetryNotAllowedError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     console.error("POST /api/admin/whatsapp/[id]/retry error:", err);
     return NextResponse.json(

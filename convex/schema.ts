@@ -30,12 +30,22 @@ export default defineSchema({
     failedLoginAttempts: v.number(),
     lockedUntil: v.optional(v.number()),
     lastLoginAt: v.optional(v.number()),
+    sessionValidAfterMs: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_email", ["email"])
     .index("by_role_active", ["role", "isActive"])
     .index("by_legacy_id", ["legacyId"]),
+
+  revokedTokens: defineTable({
+    jti: v.string(),
+    userId: v.id("users"),
+    expiresAtMs: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_jti", ["jti"])
+    .index("by_expires_at", ["expiresAtMs"]),
 
   schoolClasses: defineTable({
     legacyId: v.optional(v.string()),
@@ -92,12 +102,14 @@ export default defineSchema({
     uploadedByUserId: v.optional(v.id("users")),
     ownerStudentId: v.optional(v.id("students")),
     ownerClassId: v.optional(v.id("schoolClasses")),
+    linkedAdmissionId: v.optional(v.id("admissionApplications")),
     createdAt: v.number(),
   })
     .index("by_storage_key", ["storageKey"])
     .index("by_owner_student", ["ownerStudentId"])
     .index("by_owner_class", ["ownerClassId"])
     .index("by_purpose", ["purpose"])
+    .index("by_purpose_created", ["purpose", "createdAt"])
     .index("by_legacy_id", ["legacyId"]),
 
   students: defineTable({
@@ -405,6 +417,8 @@ export default defineSchema({
     recipientPhone: v.string(),
     recipientName: v.string(),
     templateName: v.string(),
+    templateParams: v.optional(v.array(v.string())),
+    isRetryable: v.optional(v.boolean()),
     renderedMessage: v.string(),
     qrImageDataUrl: v.optional(v.string()),
     upiDeepLink: v.optional(v.string()),

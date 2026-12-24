@@ -452,7 +452,7 @@ export const saveAttendanceBatchTx = internalMutation({
 
     return {
       savedCount: resolvedEntries.length,
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       notifications,
     };
   },
@@ -988,8 +988,20 @@ export const deleteTeacherModule = internalMutation({
       });
     }
 
+    let deletedStorageKey: string | null = null;
+    if (mod.pdfFileId) {
+      const fileDoc = await ctx.db.get(mod.pdfFileId);
+      if (fileDoc) {
+        deletedStorageKey = fileDoc.storageKey;
+        if (fileDoc.convexStorageId) {
+          await ctx.storage.delete(fileDoc.convexStorageId).catch(() => undefined);
+        }
+        await ctx.db.delete(fileDoc._id);
+      }
+    }
+
     await ctx.db.delete(mod._id);
-    return { deleted: true };
+    return { deleted: true, deletedStorageKey };
   },
 });
 

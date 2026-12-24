@@ -1557,7 +1557,7 @@ export const listAdminNotices = internalQuery({
     const userMap = new Map(users.map((u) => [u._id, u]));
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       notices: notices.map((n) => {
         const pub = userMap.get(n.publishedByUserId);
         return {
@@ -1639,7 +1639,7 @@ export const createNoticeWithRecipients = internalMutation({
     });
 
     return {
-      schoolName: settings?.schoolName ?? "EduSync Academy",
+      schoolName: settings?.schoolName ?? "Skolora Academy",
       notice: {
         id,
         title: args.title,
@@ -1654,6 +1654,59 @@ export const createNoticeWithRecipients = internalMutation({
         phone,
         name,
       })),
+    };
+  },
+});
+
+export const adminResetUserPasswordRecord = internalMutation({
+  args: {
+    actorUserId: v.string(),
+    targetUserId: v.string(),
+    newPasswordHash: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const [actor, target] = await Promise.all([
+      resolveDoc(ctx, "users", args.actorUserId),
+      resolveDoc(ctx, "users", args.targetUserId),
+    ]);
+    if (!actor || actor.role !== ROLES.ADMIN) {
+      throw new ConvexError({ code: "FORBIDDEN", message: "Forbidden" });
+    }
+    if (!target) {
+      throw new ConvexError({ code: "NOT_FOUND", message: "User not found" });
+    }
+    if (actor._id === target._id) {
+      throw new ConvexError({
+        code: "BAD_REQUEST",
+        message: "Use Change Password to update your own administrator password.",
+      });
+    }
+    if (!args.newPasswordHash.startsWith("$2")) {
+      throw new ConvexError({
+        code: "BAD_REQUEST",
+        message: "Password hash must be bcrypt-hashed server-side.",
+      });
+    }
+
+    const now = Date.now();
+    await ctx.db.patch(target._id, {
+      passwordHash: args.newPasswordHash,
+      mustChangePassword: true,
+      failedLoginAttempts: 0,
+      lockedUntil: undefined,
+      sessionValidAfterMs: now,
+      updatedAt: now,
+    });
+
+    return {
+      user: {
+        id: target._id,
+        email: target.email,
+        name: target.name,
+        role: target.role,
+        mustChangePassword: true,
+      },
+      resetAtMs: now,
     };
   },
 });

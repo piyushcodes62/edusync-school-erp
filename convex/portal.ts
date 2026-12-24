@@ -1,9 +1,9 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./lib/server";
+import { internalMutation, internalQuery } from "./lib/server";
 import { getOwnedStudentOrThrow, requireAuthenticatedUser } from "./lib/rbac";
 import { EXAM_MARK_STATUSES, LEAVE_STATUSES } from "./constants";
 
-export const getPortalOverview = query({
+export const getPortalOverview = internalQuery({
   args: { studentId: v.optional(v.id("students")) },
   handler: async (ctx, args) => {
     const user = await requireAuthenticatedUser(ctx);
@@ -43,7 +43,7 @@ export const getPortalOverview = query({
   },
 });
 
-export const submitLeaveRequest = mutation({
+export const submitLeaveRequest = internalMutation({
   args: {
     studentId: v.optional(v.id("students")),
     startDate: v.string(),
@@ -73,7 +73,7 @@ export const submitLeaveRequest = mutation({
   },
 });
 
-export const toggleModuleProgress = mutation({
+export const toggleModuleProgress = internalMutation({
   args: {
     studentId: v.optional(v.id("students")),
     moduleId: v.id("studyModules"),

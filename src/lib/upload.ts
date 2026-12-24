@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { get as getBlob, put as putBlob } from "@vercel/blob";
+import { del as delBlob, get as getBlob, put as putBlob } from "@vercel/blob";
 import {
   ALLOWED_UPLOAD_MIMES,
   AllowedUploadMime,
@@ -12,7 +12,9 @@ import {
 import { convexInternal, convexMutation } from "@/lib/convex-server";
 import { getEnv, isProductionDeployment } from "@/lib/env";
 
-const BLOB_UPLOAD_PREFIX = "edusync-uploads/";
+const BLOB_UPLOAD_PREFIX = "skolora-uploads/";
+// Backward compatibility: allow reading files uploaded before rebrand
+const LEGACY_BLOB_UPLOAD_PREFIX = "edusync-uploads/";
 
 function isPrivateBlobStorageEnabled(): boolean {
   if (
@@ -154,7 +156,7 @@ export function sanitizeOriginalFilename(name: string): string {
 
 export function getUploadStorageDir(): string {
   if (process.env.VERCEL && !process.env.UPLOAD_STORAGE_DIR) {
-    return path.join(os.tmpdir(), "edusync-uploads");
+    return path.join(os.tmpdir(), "skolora-uploads");
   }
   const dir = path.resolve(getEnv().UPLOAD_STORAGE_DIR);
   const publicDir = path.resolve(process.cwd(), "public");
@@ -252,18 +254,20 @@ export async function readStoredFileBytes(
   }
 
   if (isPrivateBlobStorageEnabled()) {
-    try {
-      const result = await getBlob(`${BLOB_UPLOAD_PREFIX}${storageKey}`, {
-        access: "private",
-      });
-      if (!result || result.statusCode !== 200 || !result.stream) {
-        return null;
+    for (const prefix of [BLOB_UPLOAD_PREFIX, LEGACY_BLOB_UPLOAD_PREFIX]) {
+      try {
+        const result = await getBlob(`${prefix}${storageKey}`, {
+          access: "private",
+        });
+        if (result && result.statusCode === 200 && result.stream) {
+          const arrayBuf = await new Response(result.stream).arrayBuffer();
+          return new Uint8Array(arrayBuf);
+        }
+      } catch {
+        // Try next prefix or return null
       }
-      const arrayBuf = await new Response(result.stream).arrayBuffer();
-      return new Uint8Array(arrayBuf);
-    } catch {
-      return null;
     }
+    return null;
   }
 
   const filePath = resolveStoredFilePath(storageKey);
@@ -272,5 +276,27 @@ export async function readStoredFileBytes(
     return new Uint8Array(buf);
   } catch {
     return null;
+  }
+}
+
+export async function deleteStoredFile(storageKey: string): Promise<void> {
+  if (!STORAGE_KEY_REGEX.test(storageKey)) return;
+
+  if (isPrivateBlobStorageEnabled()) {
+    for (const prefix of [BLOB_UPLOAD_PREFIX, LEGACY_BLOB_UPLOAD_PREFIX]) {
+      try {
+        await delBlob(`${prefix}${storageKey}`);
+      } catch {
+        // Ignore missing blob during cleanup
+      }
+    }
+    return;
+  }
+
+  try {
+    const filePath = resolveStoredFilePath(storageKey);
+    await fs.unlink(filePath);
+  } catch {
+    // Ignore missing local file during cleanup
   }
 }

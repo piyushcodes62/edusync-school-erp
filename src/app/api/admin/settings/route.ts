@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
@@ -103,6 +104,7 @@ export async function PATCH(req: Request) {
       }
     );
 
+    revalidateTag("school-settings");
     return NextResponse.json({ settings });
   } catch (err) {
     const mapped = mapConvexError(err);

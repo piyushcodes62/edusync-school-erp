@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
-import { requireAuth } from "@/lib/auth";
+import { requireAuth, revokeAllUserSessions } from "@/lib/auth";
 import { AUDIT_ACTIONS, ROLES } from "@/lib/constants";
 import {
   convexInternal,
@@ -63,6 +63,10 @@ export async function POST(
         durationMinutes: 24 * 60,
       }
     );
+
+    if (parsed.data.locked) {
+      await revokeAllUserSessions(res.user.id);
+    }
 
     await recordAuditLog({
       actorUserId: auth.user.id,

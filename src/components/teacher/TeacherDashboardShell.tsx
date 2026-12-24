@@ -144,7 +144,7 @@ export function TeacherDashboardShell({ teacher }: TeacherDashboardShellProps) {
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-base font-bold text-slate-900 sm:text-lg">
-                    EduSync Teacher Workspace
+                    Skolora Teacher Workspace
                   </h1>
                   <span className="hidden rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 sm:inline-block">
                     Faculty

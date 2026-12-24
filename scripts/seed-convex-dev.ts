@@ -38,7 +38,7 @@ async function main() {
     process.exit(1);
   }
 
-  process.env.EDUSYNC_DEV_SEED = "true";
+  process.env.SKOLORA_DEV_SEED = "true";
   assertSafeDevSeedEnvironment(process.env);
 
   const [adminHash, teacherHash, parentHash] = await Promise.all([
@@ -49,7 +49,7 @@ async function main() {
 
   const now = new Date();
   const currentMonth = getBillingMonth(now);
-  const sampleUpiDeepLink = `upi://pay?pa=edusync@upi&pn=EduSync%20Academy&am=1600.00&cu=INR&tn=${encodeURIComponent(
+  const sampleUpiDeepLink = `upi://pay?pa=skolora@upi&pn=Skolora%20Academy&am=1600.00&cu=INR&tn=${encodeURIComponent(
     `FEE-${currentMonth.replace("-", "")}-0002`
   )}`;
   const sampleQrDataUrl = await QRCode.toDataURL(sampleUpiDeepLink, {

@@ -35,6 +35,9 @@ export interface WhatsAppDeliveryOptions {
   templateName: WhatsAppTemplateName;
   templateParams: string[];
   renderedMessage: string;
+  redactedRenderedMessage?: string;
+  storeParams?: boolean;
+  isRetryable?: boolean;
   qrImageDataUrl?: string | null;
   upiDeepLink?: string | null;
   relatedEntityType?: string | null;
@@ -138,12 +141,18 @@ export async function dispatchWhatsAppMessage(
 ): Promise<WhatsAppLog> {
   const cfg = getWhatsAppConfig();
 
+  const storedMessage = options.redactedRenderedMessage ?? options.renderedMessage;
+  const shouldStoreParams = options.storeParams !== false;
+  const isRetryable = options.isRetryable ?? shouldStoreParams;
+
   if (!cfg.isLive) {
     return convexMutation(convexInternal.dataCore.createWhatsAppLogRecord, {
       recipientPhone: options.recipientPhone,
       recipientName: options.recipientName,
       templateName: options.templateName,
-      renderedMessage: options.renderedMessage,
+      templateParams: shouldStoreParams ? options.templateParams : undefined,
+      isRetryable,
+      renderedMessage: storedMessage,
       qrImageDataUrl: options.qrImageDataUrl ?? undefined,
       upiDeepLink: options.upiDeepLink ?? undefined,
       providerMode: WHATSAPP_PROVIDER_MODES.SANDBOX,
@@ -166,7 +175,9 @@ export async function dispatchWhatsAppMessage(
     recipientPhone: options.recipientPhone,
     recipientName: options.recipientName,
     templateName: options.templateName,
-    renderedMessage: options.renderedMessage,
+    templateParams: shouldStoreParams ? options.templateParams : undefined,
+    isRetryable,
+    renderedMessage: storedMessage,
     qrImageDataUrl: options.qrImageDataUrl ?? undefined,
     upiDeepLink: options.upiDeepLink ?? undefined,
     providerMode: WHATSAPP_PROVIDER_MODES.META_CLOUD,
@@ -316,11 +327,16 @@ export interface SendAdmissionConfirmedInput {
 export async function sendAdmissionConfirmed(
   input: SendAdmissionConfirmedInput
 ): Promise<WhatsAppLog> {
-  const passwordSegment = input.tempPassword
+  const hasTempPassword = Boolean(input.tempPassword);
+  const passwordSegment = hasTempPassword
     ? ` Temporary Password: ${input.tempPassword} (change on first login).`
+    : " Use your existing parent portal password to sign in.";
+  const redactedPasswordSegment = hasTempPassword
+    ? " Temporary Password: [REDACTED] (change on first login)."
     : " Use your existing parent portal password to sign in.";
 
   const renderedMessage = `Congratulations ${input.parentName}! Admission confirmed for ${input.studentName} in ${input.classDisplayName}. School ID: ${input.schoolId}. Portal: ${input.portalUrl}.${passwordSegment} - ${input.schoolName}`;
+  const redactedRenderedMessage = `Congratulations ${input.parentName}! Admission confirmed for ${input.studentName} in ${input.classDisplayName}. School ID: ${input.schoolId}. Portal: ${input.portalUrl}.${redactedPasswordSegment} - ${input.schoolName}`;
 
   return dispatchWhatsAppMessage({
     recipientPhone: input.parentWhatsapp,
@@ -336,6 +352,9 @@ export async function sendAdmissionConfirmed(
       input.schoolName,
     ],
     renderedMessage,
+    redactedRenderedMessage,
+    storeParams: !hasTempPassword,
+    isRetryable: !hasTempPassword,
     relatedEntityType: "AdmissionApplication",
     relatedEntityId: input.admissionId,
   });
@@ -410,12 +429,35 @@ export class WhatsAppLogNotFoundError extends Error {
   }
 }
 
+export class WhatsAppRetryNotAllowedError extends Error {
+  status = 400;
+  constructor(
+    message = "This message cannot be replayed because it contains sensitive credentials or lacks template parameters. Use Admin Password Reset if a parent needs a new temporary password."
+  ) {
+    super(message);
+    this.name = "WhatsAppRetryNotAllowedError";
+  }
+}
+
 export async function retryWhatsAppLog(logId: string): Promise<WhatsAppLog> {
   const existing = await convexQuery(convexInternal.dataCore.getWhatsAppLogById, {
     id: logId,
   });
   if (!existing) {
     throw new WhatsAppLogNotFoundError();
+  }
+
+  if (existing.isRetryable === false) {
+    throw new WhatsAppRetryNotAllowedError();
+  }
+
+  const storedParams = Array.isArray(existing.templateParams)
+    ? existing.templateParams
+    : null;
+  if (!storedParams || storedParams.length === 0) {
+    throw new WhatsAppRetryNotAllowedError(
+      "This message has no stored template parameters and cannot be safely retried."
+    );
   }
 
   const cfg = getWhatsAppConfig();
@@ -438,7 +480,7 @@ export async function retryWhatsAppLog(logId: string): Promise<WhatsAppLog> {
     templateLang: cfg.templateLang,
     recipientPhone: existing.recipientPhone,
     templateName: existing.templateName,
-    templateParams: [existing.renderedMessage],
+    templateParams: storedParams,
   });
 
   const updated = await convexMutation(

@@ -407,6 +407,12 @@ export const adminMutationLimiter = new DistributedRateLimiter(
   WINDOW_MS,
   SENSITIVE_LIMITER_OPTS
 );
+export const pdfLimiter = new DistributedRateLimiter(
+  "pdf_export",
+  20,
+  5 * WINDOW_MS,
+  SENSITIVE_LIMITER_OPTS
+);
 export const publicReadLimiter = new DistributedRateLimiter(
   "public_read",
   60,

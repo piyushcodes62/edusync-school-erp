@@ -49,6 +49,12 @@ export function hasConvexConfig(): boolean {
   );
 }
 
+let cachedAdminClient: {
+  url: string;
+  deployKey: string;
+  client: ConvexHttpClient;
+} | null = null;
+
 export function createConvexAdminClient(): ConvexHttpClient {
   ensureConvexEnvLoaded();
   const url = process.env.NEXT_PUBLIC_CONVEX_URL?.trim();
@@ -58,10 +64,18 @@ export function createConvexAdminClient(): ConvexHttpClient {
       "NEXT_PUBLIC_CONVEX_URL and CONVEX_DEPLOY_KEY must be configured"
     );
   }
+  if (
+    cachedAdminClient &&
+    cachedAdminClient.url === url &&
+    cachedAdminClient.deployKey === deployKey
+  ) {
+    return cachedAdminClient.client;
+  }
   const client = new ConvexHttpClient(url);
   (client as unknown as { setAdminAuth: (token: string) => void }).setAdminAuth(
     deployKey
   );
+  cachedAdminClient = { url, deployKey, client };
   return client;
 }
 
@@ -128,7 +142,7 @@ export function mapConvexError(err: unknown): MappedConvexError {
  *
  * Security invariants:
  * - Private signing key stays strictly server-side (never exported or logged).
- * - Matches convex/auth.config.ts issuer, audience ("edusync-convex"), and RS256 alg.
+ * - Matches convex/auth.config.ts issuer, audience ("skolora-convex"), and RS256 alg.
  */
 export async function mintConvexClientJwt(input: {
   userId: string;
@@ -143,14 +157,14 @@ export async function mintConvexClientJwt(input: {
   const issuer =
     process.env.CONVEX_JWT_ISSUER?.trim() ||
     process.env.APP_URL?.trim() ||
-    "https://edusync-academy-portal.vercel.app";
-  const kid = process.env.CONVEX_JWT_KEY_ID?.trim() || "edusync-rs256-1";
+    "https://skolora-portal.vercel.app";
+  const kid = process.env.CONVEX_JWT_KEY_ID?.trim() || "skolora-rs256-1";
   const privateKey = await importPKCS8(pem.replace(/\\n/g, "\n"), "RS256");
 
   const payload: Record<string, unknown> = {
     email: input.email,
     role: input.role,
-    aud: "edusync-convex",
+    aud: "skolora-convex",
   };
 
   const builder = new SignJWT(payload)

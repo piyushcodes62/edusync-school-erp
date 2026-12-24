@@ -8,10 +8,14 @@ import {
 } from "@/lib/convex-server";
 import { getEnv } from "@/lib/env";
 import { generateStudentIdCardPdf } from "@/lib/pdf";
+import { pdfLimiter, rateLimitResponse } from "@/lib/rate-limit";
 
 export async function GET(req: Request) {
   const auth = await requireAuth(req, [ROLES.PARENT_STUDENT]);
   if (!auth.ok) return auth.response;
+
+  const pdfLimit = await pdfLimiter.check(`pdf-portal-id:${auth.user.id}`);
+  if (!pdfLimit.allowed) return rateLimitResponse(pdfLimit);
 
   try {
     const url = new URL(req.url);

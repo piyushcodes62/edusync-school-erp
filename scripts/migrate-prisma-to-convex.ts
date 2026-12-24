@@ -28,7 +28,7 @@ export async function validateBackupPayload(rawJson: string): Promise<{
     data?: Record<string, Array<Record<string, unknown>>>;
   };
   if (!parsed?.counts || !parsed?.data) {
-    throw new Error("Invalid EduSync backup JSON format");
+    throw new Error("Invalid Skolora backup JSON format");
   }
   for (const [table, rows] of Object.entries(parsed.data)) {
     if (!Array.isArray(rows)) {
@@ -286,7 +286,7 @@ async function runMigration() {
   });
   if (!backupPathArg) {
     throw new Error(
-      "Pass a generated EduSync backup JSON path (e.g. ./storage/backups/<backup>.json). Optional flags: --dry-run, --checkpoint <file>, --prod."
+      "Pass a generated Skolora backup JSON path (e.g. ./storage/backups/<backup>.json). Optional flags: --dry-run, --checkpoint <file>, --prod."
     );
   }
   const raw = await fs.readFile(path.resolve(backupPathArg), "utf8");

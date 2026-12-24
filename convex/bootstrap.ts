@@ -92,10 +92,10 @@ export const provisionInitialAdmin = internalMutation({
     if (!existingSettings) {
       await ctx.db.insert("schoolSettings", {
         singletonKey: "default",
-        schoolName: args.schoolName?.trim() || "EduSync Academy",
+        schoolName: args.schoolName?.trim() || "Skolora Academy",
         schoolCode: "SCH",
-        upiId: args.upiId?.trim() || "edusync@upi",
-        payeeName: args.payeeName?.trim() || "EduSync Academy",
+        upiId: args.upiId?.trim() || "skolora@upi",
+        payeeName: args.payeeName?.trim() || "Skolora Academy",
         requireDobForResults: true,
         lateFeePerDay: 20,
         monthlyDueDay: 10,

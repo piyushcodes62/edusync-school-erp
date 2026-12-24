@@ -26,9 +26,9 @@ function loadEnvFile(filePath: string): void {
 loadEnvFile(path.resolve(process.cwd(), ".env.local"));
 loadEnvFile(path.resolve(process.cwd(), ".env"));
 process.env.SESSION_SECRET ??=
-  "edusync-local-dev-session-secret-key-2026-change-in-production-9f8e7d6c";
+  "skolora-local-dev-session-secret-key-2026-change-in-production-9f8e7d6c";
 process.env.CRON_SECRET ??=
-  "edusync-local-dev-cron-secret-key-2026-change-in-production-1a2b3c4d";
+  "skolora-local-dev-cron-secret-key-2026-change-in-production-1a2b3c4d";
 process.env.APP_URL ??= "http://localhost:3000";
 process.env.ENABLE_DEMO_PAYMENTS ??= "true";
 process.env.UPLOAD_STORAGE_DIR ??= "./storage/uploads";
