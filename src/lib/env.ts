@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 const envSchema = z.object({
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  NEXT_PUBLIC_CONVEX_URL: z.string().optional().default(""),
+  CONVEX_JWT_ISSUER: z.string().optional().default(""),
+  CONVEX_JWKS_URL: z.string().optional().default(""),
   SESSION_SECRET: z
     .string()
     .min(32, "SESSION_SECRET must be at least 32 characters"),
@@ -30,7 +32,6 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 const BUILD_PLACEHOLDERS: Record<string, string> = {
-  DATABASE_URL: "file:./dev.db",
   SESSION_SECRET: "build-time-placeholder-session-secret-32-chars-minimum",
   CRON_SECRET: "build-time-placeholder-cron-secret-32-chars-minimum",
 };
@@ -39,9 +40,9 @@ export function getEnv(): Env {
   const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
 
   const raw: Record<string, string | undefined> = {
-    DATABASE_URL:
-      process.env.DATABASE_URL ||
-      (isBuildPhase ? BUILD_PLACEHOLDERS.DATABASE_URL : undefined),
+    NEXT_PUBLIC_CONVEX_URL: process.env.NEXT_PUBLIC_CONVEX_URL ?? "",
+    CONVEX_JWT_ISSUER: process.env.CONVEX_JWT_ISSUER ?? "",
+    CONVEX_JWKS_URL: process.env.CONVEX_JWKS_URL ?? "",
     SESSION_SECRET:
       process.env.SESSION_SECRET ||
       (isBuildPhase ? BUILD_PLACEHOLDERS.SESSION_SECRET : undefined),

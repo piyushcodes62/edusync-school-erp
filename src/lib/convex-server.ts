@@ -123,13 +123,18 @@ export function mapConvexError(err: unknown): MappedConvexError {
 }
 
 /**
- * Mints a short-lived RS256 token for browser ConvexProvider real-time subscriptions
- * when CONVEX_JWT_PRIVATE_KEY (PKCS8) is configured.
+ * Mints a short-lived RS256 token for authenticated browser ConvexProviderWithAuth
+ * real-time subscriptions when CONVEX_JWT_PRIVATE_KEY (PKCS8) is configured.
+ *
+ * Security invariants:
+ * - Private signing key stays strictly server-side (never exported or logged).
+ * - Matches convex/auth.config.ts issuer, audience ("edusync-convex"), and RS256 alg.
  */
 export async function mintConvexClientJwt(input: {
   userId: string;
   email: string;
   role: Role;
+  sessionJti?: string;
 }): Promise<string | null> {
   ensureConvexEnvLoaded();
   const pem = process.env.CONVEX_JWT_PRIVATE_KEY?.trim();
@@ -142,15 +147,27 @@ export async function mintConvexClientJwt(input: {
   const kid = process.env.CONVEX_JWT_KEY_ID?.trim() || "edusync-rs256-1";
   const privateKey = await importPKCS8(pem.replace(/\\n/g, "\n"), "RS256");
 
-  return new SignJWT({
+  const payload: Record<string, unknown> = {
     email: input.email,
     role: input.role,
     aud: "edusync-convex",
-  })
+  };
+
+  const builder = new SignJWT(payload)
     .setProtectedHeader({ alg: "RS256", typ: "JWT", kid })
-    .setIssuer(issuer)
+    .setIssuer(issuer.replace(/\/+$/, ""))
     .setSubject(input.userId)
     .setIssuedAt()
-    .setExpirationTime("15m")
-    .sign(privateKey);
+    .setExpirationTime("15m");
+
+  if (input.sessionJti) {
+    builder.setJti(input.sessionJti);
+  }
+
+  return builder.sign(privateKey);
+}
+
+export function hasConvexJwtSigningConfig(): boolean {
+  ensureConvexEnvLoaded();
+  return Boolean(process.env.CONVEX_JWT_PRIVATE_KEY?.trim());
 }

@@ -447,14 +447,63 @@ export const verifyMigrationIntegrity = internalQuery({
     ]);
 
     const classIds = new Set(schoolClasses.map((c) => c._id));
+    const subjectIds = new Set(subjects.map((s) => s._id));
     const userIds = new Set(users.map((u) => u._id));
+    const studentIds = new Set(students.map((s) => s._id));
+    const termIds = new Set(examTerms.map((t) => t._id));
+    const admissionIds = new Set(admissionApplications.map((a) => a._id));
+    const invoiceIds = new Set(feeInvoices.map((f) => f._id));
+    const testIds = new Set(quizTests.map((t) => t._id));
+
     const orphanStudents = students.filter(
       (s) => !classIds.has(s.classId) || !userIds.has(s.parentUserId)
     );
-    const studentIds = new Set(students.map((s) => s._id));
+    const orphanAdmissions = admissionApplications.filter(
+      (a) => !classIds.has(a.classId)
+    );
+    const orphanTeacherAssignments = teacherAssignments.filter(
+      (a) =>
+        !userIds.has(a.teacherId) ||
+        !classIds.has(a.classId) ||
+        !subjectIds.has(a.subjectId)
+    );
+    const orphanExamMarks = examMarks.filter(
+      (m) =>
+        !studentIds.has(m.studentId) ||
+        !termIds.has(m.examTermId) ||
+        !subjectIds.has(m.subjectId)
+    );
     const orphanInvoices = feeInvoices.filter((f) => !studentIds.has(f.studentId));
-    const testIds = new Set(quizTests.map((t) => t._id));
+    const orphanPaymentTransactions = paymentTransactions.filter(
+      (p) =>
+        (p.admissionId !== undefined && !admissionIds.has(p.admissionId)) ||
+        (p.feeInvoiceId !== undefined && !invoiceIds.has(p.feeInvoiceId))
+    );
     const orphanQuestions = quizQuestions.filter((q) => !testIds.has(q.testId as Id<"quizTests">));
+
+    const seenEmails = new Set<string>();
+    let duplicateEmails = 0;
+    for (const u of users) {
+      const normalized = u.email.toLowerCase();
+      if (seenEmails.has(normalized)) duplicateEmails += 1;
+      seenEmails.add(normalized);
+    }
+
+    const seenSchoolIds = new Set<string>();
+    let duplicateSchoolIds = 0;
+    for (const s of students) {
+      if (seenSchoolIds.has(s.schoolId)) duplicateSchoolIds += 1;
+      seenSchoolIds.add(s.schoolId);
+    }
+
+    const totalInvoicesInr = feeInvoices.reduce((acc, inv) => acc + inv.totalAmountInr, 0);
+    const totalPaidInvoicesInr = feeInvoices
+      .filter((inv) => inv.status === "PAID")
+      .reduce((acc, inv) => acc + inv.totalAmountInr, 0);
+    const totalUnpaidInvoicesInr = totalInvoicesInr - totalPaidInvoicesInr;
+    const totalVerifiedPaymentsInr = paymentTransactions
+      .filter((p) => p.status === "VERIFIED")
+      .reduce((acc, p) => acc + p.amountInr, 0);
 
     return {
       counts: {
@@ -486,8 +535,22 @@ export const verifyMigrationIntegrity = internalQuery({
       },
       integrity: {
         orphanStudents: orphanStudents.length,
+        orphanAdmissions: orphanAdmissions.length,
+        orphanTeacherAssignments: orphanTeacherAssignments.length,
+        orphanExamMarks: orphanExamMarks.length,
         orphanInvoices: orphanInvoices.length,
+        orphanPaymentTransactions: orphanPaymentTransactions.length,
         orphanQuestions: orphanQuestions.length,
+        duplicateEmails,
+        duplicateSchoolIds,
+      },
+      financialTotals: {
+        totalInvoicesInr,
+        totalPaidInvoicesInr,
+        totalUnpaidInvoicesInr,
+        totalVerifiedPaymentsInr,
+        totalInvoicesCount: feeInvoices.length,
+        totalPaymentsCount: paymentTransactions.length,
       },
     };
   },

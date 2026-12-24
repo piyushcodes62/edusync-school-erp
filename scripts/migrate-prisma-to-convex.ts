@@ -69,19 +69,182 @@ function runViaConvexCli(
     : {};
 }
 
+export interface BackupIntegrityAnalysis {
+  valid: boolean;
+  counts: Record<string, number>;
+  duplicates: {
+    userEmails: number;
+    studentSchoolIds: number;
+    invoiceRefs: number;
+  };
+  orphans: {
+    studentsMissingClass: number;
+    studentsMissingParent: number;
+    assignmentsMissingRef: number;
+    marksMissingRef: number;
+    invoicesMissingStudent: number;
+    paymentsMissingTarget: number;
+    questionsMissingTest: number;
+  };
+  invalidTimestamps: number;
+  financialTotals: {
+    totalInvoicesInr: number;
+    totalPaidInvoicesInr: number;
+    totalUnpaidInvoicesInr: number;
+    totalVerifiedPaymentsInr: number;
+  };
+  errors: string[];
+}
+
+/**
+ * Pure, side-effect-free integrity & financial reconciliation analyzer for backup payloads.
+ * Never logs personal emails, phones, password hashes, or secrets.
+ */
+export function analyzeBackupIntegrity(
+  data: Record<string, Array<Record<string, unknown>>>
+): BackupIntegrityAnalysis {
+  const counts: Record<string, number> = {};
+  for (const [table, rows] of Object.entries(data)) {
+    counts[table] = rows.length;
+  }
+
+  const users = data.users ?? [];
+  const classes = data.schoolClasses ?? [];
+  const subjects = data.subjects ?? [];
+  const assignments = data.teacherAssignments ?? [];
+  const students = data.students ?? [];
+  const admissions = data.admissionApplications ?? [];
+  const invoices = data.feeInvoices ?? [];
+  const payments = data.paymentTransactions ?? [];
+  const terms = data.examTerms ?? [];
+  const marks = data.examMarks ?? [];
+  const quizTests = data.quizTests ?? [];
+  const quizQuestions = data.quizQuestions ?? [];
+
+  const userIds = new Set(users.map((u) => String(u.id)));
+  const classIds = new Set(classes.map((c) => String(c.id)));
+  const subjectIds = new Set(subjects.map((s) => String(s.id)));
+  const studentIds = new Set(students.map((s) => String(s.id)));
+  const admissionIds = new Set(admissions.map((a) => String(a.id)));
+  const invoiceIds = new Set(invoices.map((f) => String(f.id)));
+  const termIds = new Set(terms.map((t) => String(t.id)));
+  const testIds = new Set(quizTests.map((t) => String(t.id)));
+
+  const countDuplicates = (values: string[]): number => {
+    const seen = new Set<string>();
+    let dups = 0;
+    for (const v of values) {
+      if (!v) continue;
+      if (seen.has(v)) dups += 1;
+      seen.add(v);
+    }
+    return dups;
+  };
+
+  const duplicates = {
+    userEmails: countDuplicates(users.map((u) => String(u.email ?? "").trim().toLowerCase())),
+    studentSchoolIds: countDuplicates(students.map((s) => String(s.schoolId ?? "").trim())),
+    invoiceRefs: countDuplicates(invoices.map((i) => String(i.invoiceRef ?? "").trim())),
+  };
+
+  const orphans = {
+    studentsMissingClass: students.filter((s) => !classIds.has(String(s.classId ?? ""))).length,
+    studentsMissingParent: students.filter((s) => !userIds.has(String(s.parentUserId ?? ""))).length,
+    assignmentsMissingRef: assignments.filter(
+      (a) =>
+        !userIds.has(String(a.teacherId ?? "")) ||
+        !classIds.has(String(a.classId ?? "")) ||
+        !subjectIds.has(String(a.subjectId ?? ""))
+    ).length,
+    marksMissingRef: marks.filter(
+      (m) =>
+        !studentIds.has(String(m.studentId ?? "")) ||
+        !termIds.has(String(m.examTermId ?? "")) ||
+        !subjectIds.has(String(m.subjectId ?? ""))
+    ).length,
+    invoicesMissingStudent: invoices.filter((f) => !studentIds.has(String(f.studentId ?? ""))).length,
+    paymentsMissingTarget: payments.filter((p) => {
+      const adm = p.admissionId ? String(p.admissionId) : "";
+      const inv = p.feeInvoiceId ? String(p.feeInvoiceId) : "";
+      return (adm && !admissionIds.has(adm)) || (inv && !invoiceIds.has(inv));
+    }).length,
+    questionsMissingTest: quizQuestions.filter((q) => !testIds.has(String(q.testId ?? ""))).length,
+  };
+
+  let invalidTimestamps = 0;
+  for (const [table, rows] of Object.entries(data)) {
+    void table;
+    for (const row of rows) {
+      for (const field of ["createdAt", "updatedAt", "dueDate"]) {
+        if (row[field] !== undefined && row[field] !== null) {
+          if (toMs(row[field] as string | Date) === undefined) {
+            invalidTimestamps += 1;
+          }
+        }
+      }
+    }
+  }
+
+  const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const totalInvoicesInr = invoices.reduce((sum, i) => sum + num(i.totalAmountInr), 0);
+  const totalPaidInvoicesInr = invoices
+    .filter((i) => String(i.status) === "PAID")
+    .reduce((sum, i) => sum + num(i.totalAmountInr), 0);
+  const totalUnpaidInvoicesInr = totalInvoicesInr - totalPaidInvoicesInr;
+  const totalVerifiedPaymentsInr = payments
+    .filter((p) => String(p.status) === "VERIFIED")
+    .reduce((sum, p) => sum + num(p.amountInr), 0);
+
+  const errors: string[] = [];
+  for (const [k, v] of Object.entries(duplicates)) {
+    if (v > 0) errors.push(`Duplicate ${k}: ${v}`);
+  }
+  for (const [k, v] of Object.entries(orphans)) {
+    if (v > 0) errors.push(`Orphan ${k}: ${v}`);
+  }
+  if (invalidTimestamps > 0) {
+    errors.push(`Invalid timestamps found: ${invalidTimestamps}`);
+  }
+
+  return {
+    valid: errors.length === 0,
+    counts,
+    duplicates,
+    orphans,
+    invalidTimestamps,
+    financialTotals: {
+      totalInvoicesInr,
+      totalPaidInvoicesInr,
+      totalUnpaidInvoicesInr,
+      totalVerifiedPaymentsInr,
+    },
+    errors,
+  };
+}
+
 async function callInternalMutation(
   client: ConvexHttpClient | null,
   fnName: string,
   args: Record<string, unknown>,
-  prod = process.argv.includes("--prod")
+  prod = process.argv.includes("--prod"),
+  maxRetries = 3
 ): Promise<Record<string, unknown>> {
-  if (!client) {
-    return runViaConvexCli(fnName, args, prod);
+  let attempt = 0;
+  while (true) {
+    try {
+      if (!client) {
+        return runViaConvexCli(fnName, args, prod);
+      }
+      const fnRef = fnName as never;
+      return (await (client as unknown as {
+        mutation: (fn: never, a: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      }).mutation(fnRef, args)) as Record<string, unknown>;
+    } catch (err) {
+      attempt += 1;
+      if (attempt >= maxRetries) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+    }
   }
-  const fnRef = fnName as never;
-  return (await (client as unknown as {
-    mutation: (fn: never, a: Record<string, unknown>) => Promise<Record<string, unknown>>;
-  }).mutation(fnRef, args)) as Record<string, unknown>;
 }
 
 async function callInternalQuery(
@@ -103,24 +266,79 @@ async function runMigration() {
   const convexUrl = (process.env.NEXT_PUBLIC_CONVEX_URL ?? "").trim();
   const deployKey = (process.env.CONVEX_DEPLOY_KEY ?? "").trim();
   const isProdFlag = process.argv.includes("--prod");
+  const isDryRun = process.argv.includes("--dry-run");
+  const checkpointIdx = process.argv.indexOf("--checkpoint");
+  const checkpointPath =
+    checkpointIdx >= 0 && process.argv[checkpointIdx + 1]
+      ? path.resolve(process.argv[checkpointIdx + 1]!)
+      : null;
   const useCliAuth = !deployKey;
 
-  if (!useCliAuth && !convexUrl) {
+  if (!isDryRun && !useCliAuth && !convexUrl) {
     throw new Error("NEXT_PUBLIC_CONVEX_URL is required when CONVEX_DEPLOY_KEY is set.");
   }
 
-  const backupPathArg = process.argv.find(
-    (arg, idx) => idx >= 2 && arg !== "--prod"
-  );
+  const backupPathArg = process.argv.find((arg, idx) => {
+    if (idx < 2) return false;
+    if (arg.startsWith("--")) return false;
+    if (checkpointIdx >= 0 && idx === checkpointIdx + 1) return false;
+    return true;
+  });
   if (!backupPathArg) {
     throw new Error(
-      "Pass a generated EduSync backup JSON path (e.g. ./storage/backups/<backup>.json)."
+      "Pass a generated EduSync backup JSON path (e.g. ./storage/backups/<backup>.json). Optional flags: --dry-run, --checkpoint <file>, --prod."
     );
   }
   const raw = await fs.readFile(path.resolve(backupPathArg), "utf8");
   const validated = await validateBackupPayload(raw);
   const sourceCounts = validated.counts;
   const sourceData = validated.data;
+
+  const sourceAnalysis = analyzeBackupIntegrity(sourceData);
+  if (isDryRun) {
+    console.log(
+      JSON.stringify(
+        {
+          dryRun: true,
+          sourceIntegrity: sourceAnalysis,
+        },
+        null,
+        2
+      )
+    );
+    if (!sourceAnalysis.valid) {
+      throw new Error(
+        `Dry-run integrity check failed: ${sourceAnalysis.errors.join("; ")}`
+      );
+    }
+    return;
+  }
+
+  if (!sourceAnalysis.valid) {
+    throw new Error(
+      `Refusing migration due to source integrity issues: ${sourceAnalysis.errors.join("; ")}`
+    );
+  }
+
+  if (checkpointPath) {
+    const checkpointDir = path.dirname(checkpointPath);
+    await fs.mkdir(checkpointDir, { recursive: true });
+    await fs.writeFile(
+      checkpointPath,
+      JSON.stringify(
+        {
+          backupPath: path.resolve(backupPathArg),
+          startedAt: new Date().toISOString(),
+          status: "IN_PROGRESS",
+          sourceCounts,
+          financialTotals: sourceAnalysis.financialTotals,
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+  }
 
   let client: ConvexHttpClient | null = null;
   if (!useCliAuth) {
@@ -622,17 +840,31 @@ async function runMigration() {
     {}
   );
 
-  console.log(
-    JSON.stringify(
-      {
-        migrated: true,
-        sourceCounts,
-        convexVerification: verification,
-      },
-      null,
-      2
-    )
-  );
+  const report = {
+    migrated: true,
+    sourceCounts,
+    sourceIntegrity: sourceAnalysis,
+    convexVerification: verification,
+  };
+
+  if (checkpointPath) {
+    await fs.writeFile(
+      checkpointPath,
+      JSON.stringify(
+        {
+          backupPath: path.resolve(backupPathArg),
+          completedAt: new Date().toISOString(),
+          status: "COMPLETED",
+          report,
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+  }
+
+  console.log(JSON.stringify(report, null, 2));
 }
 
 const isDirect =

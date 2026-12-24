@@ -88,11 +88,11 @@ export async function bootstrapProductionDatabase(
   const upiId = (env.SCHOOL_UPI_ID ?? "").trim() || "edusync@upi";
   const payeeName = (env.SCHOOL_PAYEE_NAME ?? "").trim() || schoolName;
 
-  const alreadyHasAdmin = await convexQuery(
-    convexInternal.bootstrap.hasActiveAdmin,
+  const adminStatus = await convexQuery(
+    convexInternal.bootstrap.hasAnyAdmin,
     {}
   );
-  if (alreadyHasAdmin) {
+  if (adminStatus.exists) {
     return {
       settingsInitialized: true,
       adminCreated: false,

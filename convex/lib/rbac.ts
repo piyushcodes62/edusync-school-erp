@@ -14,8 +14,10 @@ export async function requireAuthenticatedUser(ctx: DbCtx): Promise<Doc<"users">
   const normalizedId = ctx.db.normalizeId("users", identity.subject);
   if (normalizedId) {
     user = await ctx.db.get(normalizedId);
-  }
-  if (!user && identity.email) {
+    if (!user) {
+      throw new ConvexError({ code: "UNAUTHORIZED", message: "Account not found" });
+    }
+  } else if (identity.email) {
     user = await ctx.db
       .query("users")
       .withIndex("by_email", (q) => q.eq("email", identity.email!.toLowerCase()))
