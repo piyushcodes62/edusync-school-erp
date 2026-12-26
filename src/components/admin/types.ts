@@ -151,7 +151,15 @@ export interface AdminStudentItem {
   parentName: string;
   parentWhatsapp: string;
   parentEmail: string;
+  address?: string;
+  rollNumber?: string | null;
+  bloodGroup?: string | null;
+  photoFileId?: string | null;
   status: string;
+  enrollmentSource?: string;
+  portalAccessEnabled?: boolean;
+  withdrawnAt?: string | null;
+  withdrawalReason?: string | null;
   admittedAt: string;
   idCardUrl: string;
   schoolClass: {
@@ -214,6 +222,10 @@ export interface TeacherItem {
   email: string;
   name: string;
   phone: string | null;
+  qualification?: string | null;
+  designation?: string | null;
+  archivedAt?: string | null;
+  archiveReason?: string | null;
   role: string;
   isActive: boolean;
   mustChangePassword: boolean;

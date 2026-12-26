@@ -18,6 +18,7 @@ import type * as dataAdmin from "../dataAdmin.js";
 import type * as dataAdmissionsPayments from "../dataAdmissionsPayments.js";
 import type * as dataCore from "../dataCore.js";
 import type * as dataPortal from "../dataPortal.js";
+import type * as dataStudentLifecycle from "../dataStudentLifecycle.js";
 import type * as dataTeacher from "../dataTeacher.js";
 import type * as lib_rbac from "../lib/rbac.js";
 import type * as lib_resolve from "../lib/resolve.js";
@@ -51,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   dataAdmissionsPayments: typeof dataAdmissionsPayments;
   dataCore: typeof dataCore;
   dataPortal: typeof dataPortal;
+  dataStudentLifecycle: typeof dataStudentLifecycle;
   dataTeacher: typeof dataTeacher;
   "lib/rbac": typeof lib_rbac;
   "lib/resolve": typeof lib_resolve;

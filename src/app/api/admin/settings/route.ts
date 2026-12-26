@@ -104,7 +104,11 @@ export async function PATCH(req: Request) {
       }
     );
 
-    revalidateTag("school-settings");
+    try {
+      revalidateTag("school-settings");
+    } catch {
+      // Called outside Next.js static generation store (e.g., direct route test)
+    }
     return NextResponse.json({ settings });
   } catch (err) {
     const mapped = mapConvexError(err);

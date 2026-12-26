@@ -4,6 +4,23 @@ export const ROLES = {
   PARENT_STUDENT: "PARENT_STUDENT",
 } as const;
 
+export const STUDENT_STATUSES = {
+  ACTIVE: "ACTIVE",
+  INACTIVE: "INACTIVE",
+  WITHDRAWN: "WITHDRAWN",
+  ALUMNI: "ALUMNI",
+} as const;
+
+export const ENROLLMENT_SOURCES = {
+  ADMISSION: "ADMISSION",
+  LEGACY_DIRECT: "LEGACY_DIRECT",
+  CSV_IMPORT: "CSV_IMPORT",
+} as const;
+
+export function isStudentActive(student: { status?: string }): boolean {
+  return !student.status || student.status === STUDENT_STATUSES.ACTIVE;
+}
+
 export const ADMISSION_STATUSES = {
   PENDING_PAYMENT: "PENDING_PAYMENT",
   UNDER_REVIEW: "UNDER_REVIEW",

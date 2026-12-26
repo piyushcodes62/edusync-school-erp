@@ -9,10 +9,18 @@ import {
   IdCard,
   Image as ImageIcon,
   RefreshCw,
+  Search,
   ShieldCheck,
+  Upload,
+  UserMinus,
+  UserPlus,
   Users,
   XCircle,
 } from "lucide-react";
+import AddLegacyStudentModal from "./AddLegacyStudentModal";
+import BulkStudentImportModal from "./BulkStudentImportModal";
+import EditStudentModal from "./EditStudentModal";
+import WithdrawStudentModal from "./WithdrawStudentModal";
 import {
   extractApiError,
   formatDateTime,
@@ -53,7 +61,12 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
   const [studentClassFilter, setStudentClassFilter] = useState<string>("");
   const [studentStatusFilter, setStudentStatusFilter] =
     useState<string>("ACTIVE");
+  const [studentSearch, setStudentSearch] = useState<string>("");
   const [loadingStudents, setLoadingStudents] = useState(true);
+  const [showAddLegacyModal, setShowAddLegacyModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<AdminStudentItem | null>(null);
+  const [statusStudent, setStatusStudent] = useState<AdminStudentItem | null>(null);
 
   const [verifyingTxId, setVerifyingTxId] = useState<string | null>(null);
   const [rejectTargetTxId, setRejectTargetTxId] = useState<string | null>(null);
@@ -106,6 +119,7 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
       const params = new URLSearchParams();
       if (studentClassFilter) params.set("classId", studentClassFilter);
       if (studentStatusFilter) params.set("status", studentStatusFilter);
+      if (studentSearch.trim()) params.set("search", studentSearch.trim());
       const qs = params.toString() ? `?${params.toString()}` : "";
 
       const [stuRes, clsRes] = await Promise.all([
@@ -133,7 +147,7 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
     } finally {
       setLoadingStudents(false);
     }
-  }, [studentClassFilter, studentStatusFilter, onNotify]);
+  }, [studentClassFilter, studentStatusFilter, studentSearch, onNotify]);
 
   useEffect(() => {
     void fetchApplications();
@@ -697,6 +711,33 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddLegacyModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Add Existing Student
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import CSV
+            </button>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="search"
+                aria-label="Search students by name, School ID, or parent phone"
+                placeholder="Search name / ID / phone"
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                className="w-48 rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
             <select
               aria-label="Filter students by class"
               value={studentClassFilter}
@@ -717,7 +758,9 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-indigo-500 focus:outline-none"
             >
               <option value="ACTIVE">Active Students</option>
-              <option value="INACTIVE">Inactive Students</option>
+              <option value="WITHDRAWN">Withdrawn</option>
+              <option value="ALUMNI">Alumni</option>
+              <option value="INACTIVE">Inactive (Legacy)</option>
               <option value="ALL">All Statuses</option>
             </select>
           </div>
@@ -773,16 +816,33 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <a
-                        href={`/api/admin/students/${stu.id}/id-card`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                      >
-                        <IdCard className="h-3.5 w-3.5" />
-                        Download / Reprint ID Card
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingStudent(stu)}
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStatusStudent(stu)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                        >
+                          <UserMinus className="h-3 w-3" />
+                          {stu.status === "ACTIVE" ? "Withdraw" : "Reactivate"}
+                        </button>
+                        <a
+                          href={`/api/admin/students/${stu.id}/id-card`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <IdCard className="h-3.5 w-3.5" />
+                          Download / Reprint ID Card
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -791,6 +851,39 @@ export default function AdmissionsTab({ onNotify }: AdmissionsTabProps) {
           </div>
         )}
       </section>
+
+      {showAddLegacyModal && (
+        <AddLegacyStudentModal
+          classes={classes}
+          onClose={() => setShowAddLegacyModal(false)}
+          onSuccess={() => void fetchStudentsAndClasses()}
+          onNotify={onNotify}
+        />
+      )}
+      {showImportModal && (
+        <BulkStudentImportModal
+          onClose={() => setShowImportModal(false)}
+          onSuccess={() => void fetchStudentsAndClasses()}
+          onNotify={onNotify}
+        />
+      )}
+      {editingStudent && (
+        <EditStudentModal
+          student={editingStudent}
+          classes={classes}
+          onClose={() => setEditingStudent(null)}
+          onSuccess={() => void fetchStudentsAndClasses()}
+          onNotify={onNotify}
+        />
+      )}
+      {statusStudent && (
+        <WithdrawStudentModal
+          student={statusStudent}
+          onClose={() => setStatusStudent(null)}
+          onSuccess={() => void fetchStudentsAndClasses()}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }

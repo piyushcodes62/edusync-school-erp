@@ -15,6 +15,7 @@ import {
   UserX,
 } from "lucide-react";
 import { extractApiError, formatInr, getStatusBadgeClass } from "./format";
+import EditTeacherModal from "./EditTeacherModal";
 import {
   ExamTermItem,
   SchoolClassItem,
@@ -89,6 +90,8 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
   const [editSubjectId, setEditSubjectId] = useState("");
   const [editIsClassTeacher, setEditIsClassTeacher] = useState(false);
   const [savingTeacherId, setSavingTeacherId] = useState<string | null>(null);
+  const [teacherStatusFilter, setTeacherStatusFilter] = useState<"ACTIVE" | "ARCHIVED" | "ALL">("ACTIVE");
+  const [profileTeacher, setProfileTeacher] = useState<TeacherItem | null>(null);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -328,30 +331,6 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
       onNotify("error", "Failed to create teacher");
     } finally {
       setCreatingTeacher(false);
-    }
-  };
-
-  const handleToggleTeacherActive = async (teacher: TeacherItem) => {
-    setSavingTeacherId(teacher.id);
-    try {
-      const res = await fetch(`/api/admin/teachers/${teacher.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive: !teacher.isActive }),
-      });
-      if (!res.ok) {
-        onNotify("error", await extractApiError(res));
-        return;
-      }
-      onNotify(
-        "success",
-        `${teacher.name} ${teacher.isActive ? "deactivated" : "activated"}`
-      );
-      await fetchAll();
-    } catch {
-      onNotify("error", "Failed to update teacher status");
-    } finally {
-      setSavingTeacherId(null);
     }
   };
 
@@ -934,8 +913,31 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
           )}
         </form>
 
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+          <select
+            aria-label="Filter teachers by status"
+            value={teacherStatusFilter}
+            onChange={(e) =>
+              setTeacherStatusFilter(e.target.value as "ACTIVE" | "ARCHIVED" | "ALL")
+            }
+            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+          >
+            <option value="ACTIVE">Active Teachers</option>
+            <option value="ARCHIVED">Archived Teachers</option>
+            <option value="ALL">All Teachers</option>
+          </select>
+        </div>
+
         <div className="divide-y divide-slate-100">
-          {teachers.map((teacher) => {
+          {teachers
+            .filter((t) =>
+              teacherStatusFilter === "ALL"
+                ? true
+                : teacherStatusFilter === "ACTIVE"
+                ? t.isActive
+                : !t.isActive
+            )
+            .map((teacher) => {
             const isEditing = editingTeacherId === teacher.id;
             const isSaving = savingTeacherId === teacher.id;
 
@@ -988,6 +990,15 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
                     <button
                       type="button"
                       disabled={isSaving}
+                      onClick={() => setProfileTeacher(teacher)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit Profile
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
                       onClick={() => startEditAssignments(teacher)}
                       className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
@@ -997,7 +1008,37 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
                     <button
                       type="button"
                       disabled={isSaving}
-                      onClick={() => void handleToggleTeacherActive(teacher)}
+                      onClick={() => {
+                        void (async () => {
+                          const action = teacher.isActive ? "archive" : "reactivate";
+                          const reason = teacher.isActive
+                            ? window.prompt("Archive reason (optional):", "Resigned / Left school") ?? ""
+                            : undefined;
+                          setSavingTeacherId(teacher.id);
+                          try {
+                            const res = await fetch(`/api/admin/teachers/${teacher.id}/archive`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action, reason: reason || undefined }),
+                            });
+                            if (!res.ok) {
+                              onNotify("error", await extractApiError(res));
+                              return;
+                            }
+                            onNotify(
+                              "success",
+                              action === "archive"
+                                ? `${teacher.name} archived; login revoked and active assignments cleared (history preserved).`
+                                : `${teacher.name} reactivated cleanly.`
+                            );
+                            await fetchAll();
+                          } catch {
+                            onNotify("error", "Failed to update teacher status");
+                          } finally {
+                            setSavingTeacherId(null);
+                          }
+                        })();
+                      }}
                       className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                         teacher.isActive
                           ? "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
@@ -1007,12 +1048,12 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
                       {teacher.isActive ? (
                         <>
                           <UserX className="h-3.5 w-3.5" />
-                          Deactivate
+                          Offboard
                         </>
                       ) : (
                         <>
                           <UserCheck className="h-3.5 w-3.5" />
-                          Activate
+                          Reactivate
                         </>
                       )}
                     </button>
@@ -1132,6 +1173,17 @@ export default function AcademicsTab({ onNotify }: AcademicsTabProps) {
           })}
         </div>
       </section>
+
+      {profileTeacher && (
+        <EditTeacherModal
+          teacher={profileTeacher}
+          classes={classes}
+          subjects={subjects}
+          onClose={() => setProfileTeacher(null)}
+          onSuccess={() => void fetchAll()}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }

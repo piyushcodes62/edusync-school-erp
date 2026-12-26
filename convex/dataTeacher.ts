@@ -116,7 +116,7 @@ export const getTeacherClassesAndTerms = internalQuery({
             name: s.name,
             dob: s.dob,
             gender: s.gender,
-            status: s.status,
+            status: s.status ?? "ACTIVE",
             parentName: s.parentName,
             parentWhatsapp: s.parentWhatsapp,
           }))

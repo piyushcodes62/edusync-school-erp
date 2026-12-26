@@ -372,6 +372,12 @@ export const createPortalLeave = internalMutation({
   },
   handler: async (ctx, args) => {
     const { student } = await resolveOwnedStudent(ctx, args.userId, args.studentId);
+    if (student.status && student.status !== "ACTIVE") {
+      throw new ConvexError({
+        code: "FORBIDDEN",
+        message: "Cannot submit leave requests for a withdrawn or alumni student.",
+      });
+    }
     const now = Date.now();
     const id = await ctx.db.insert("leaveApplications", {
       studentId: student._id,
@@ -612,6 +618,12 @@ export const togglePortalModuleProgress = internalMutation({
   },
   handler: async (ctx, args) => {
     const { student } = await resolveOwnedStudent(ctx, args.userId, args.studentId);
+    if (student.status && student.status !== "ACTIVE") {
+      throw new ConvexError({
+        code: "FORBIDDEN",
+        message: "Cannot update module progress for a withdrawn or alumni student.",
+      });
+    }
     const mod = await resolveDoc(ctx, "studyModules", args.moduleId);
     if (!mod) throw new ConvexError({ code: "NOT_FOUND", message: "Study module not found" });
     if (!mod.isPublished || mod.classId !== student.classId) {
@@ -984,6 +996,12 @@ export const startPortalQuizAttemptTx = internalMutation({
   },
   handler: async (ctx, args) => {
     const { student } = await resolveOwnedStudent(ctx, args.userId, args.studentId);
+    if (student.status && student.status !== "ACTIVE") {
+      throw new ConvexError({
+        code: "FORBIDDEN",
+        message: "Cannot start tests for a withdrawn or alumni student.",
+      });
+    }
     const test = await resolveDoc(ctx, "quizTests", args.testId);
     if (!test) throw new ConvexError({ code: "NOT_FOUND", message: "Test not found" });
     if (!test.isPublished || test.classId !== student.classId) {
@@ -1098,6 +1116,12 @@ export const recordPortalTabSwitchTx = internalMutation({
   },
   handler: async (ctx, args) => {
     const { student } = await resolveOwnedStudent(ctx, args.userId, args.studentId);
+    if (student.status && student.status !== "ACTIVE") {
+      throw new ConvexError({
+        code: "FORBIDDEN",
+        message: "Cannot submit tests for a withdrawn or alumni student.",
+      });
+    }
     const [test, attempt] = await Promise.all([
       resolveDoc(ctx, "quizTests", args.testId),
       resolveDoc(ctx, "quizAttempts", args.attemptId),
@@ -1135,6 +1159,12 @@ export const submitPortalQuizAttemptTx = internalMutation({
   },
   handler: async (ctx, args) => {
     const { student } = await resolveOwnedStudent(ctx, args.userId, args.studentId);
+    if (student.status && student.status !== "ACTIVE") {
+      throw new ConvexError({
+        code: "FORBIDDEN",
+        message: "Cannot submit tests for a withdrawn or alumni student.",
+      });
+    }
     const [test, attempt] = await Promise.all([
       resolveDoc(ctx, "quizTests", args.testId),
       resolveDoc(ctx, "quizAttempts", args.attemptId),

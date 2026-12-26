@@ -170,7 +170,8 @@ export const getAnalyticsDashboard = internalQuery({
     const classMap = new Map(classes.map((c) => [c._id, c]));
     const studentMap = new Map(students.map((s) => [s._id, s]));
 
-    const activeStudents = students.filter((s) => s.status === "ACTIVE");
+    const activeStudents = students.filter((s) => !s.status || s.status === "ACTIVE");
+    const withdrawnStudentsCount = students.length - activeStudents.length;
     const todayRecs = todayAttendance.filter((r) => r.date === args.todayDate);
     const presentCount = todayRecs.filter((r) => r.status === "PRESENT").length;
     const lateCount = todayRecs.filter((r) => r.status === "LATE").length;
@@ -382,6 +383,7 @@ export const getAnalyticsDashboard = internalQuery({
 
     return {
       activeStudentsCount: activeStudents.length,
+      withdrawnStudentsCount,
       pendingVerificationsCount: pendingUtrVerification.length,
       todayAttendance: {
         date: args.todayDate,
@@ -439,7 +441,8 @@ export const listAdminStudents = internalQuery({
     const filtered = allStudents
       .filter((s) => {
         if (classDoc && s.classId !== classDoc._id) return false;
-        if (args.status && s.status !== args.status) return false;
+        const effectiveStatus = s.status ?? "ACTIVE";
+        if (args.status && effectiveStatus !== args.status) return false;
         return true;
       })
       .sort((a, b) => a.schoolId.localeCompare(b.schoolId));
@@ -461,9 +464,15 @@ export const listAdminStudents = internalQuery({
         parentWhatsapp: s.parentWhatsapp,
         parentEmail: s.parentEmail,
         address: s.address,
+        rollNumber: s.rollNumber ?? null,
+        bloodGroup: s.bloodGroup ?? null,
         photoFileId: s.photoFileId ?? null,
         birthCertFileId: s.birthCertFileId ?? null,
-        status: s.status,
+        status: s.status ?? "ACTIVE",
+        enrollmentSource: s.enrollmentSource ?? "ADMISSION",
+        portalAccessEnabled: s.portalAccessEnabled ?? true,
+        withdrawnAt: isoOrNull(s.withdrawnAt),
+        withdrawalReason: s.withdrawalReason ?? null,
         admittedAt: isoString(s.admittedAt),
         createdAt: isoString(s.createdAt),
         schoolClass: c
@@ -855,6 +864,10 @@ export const listAdminTeachers = internalQuery({
       email: t.email,
       name: t.name,
       phone: t.phone ?? null,
+      qualification: t.qualification ?? null,
+      designation: t.designation ?? null,
+      archivedAt: isoOrNull(t.archivedAt),
+      archiveReason: t.archiveReason ?? null,
       role: t.role,
       isActive: t.isActive,
       mustChangePassword: t.mustChangePassword,
@@ -1004,12 +1017,63 @@ export const createAdminTeacher = internalMutation({
   },
 });
 
+export const getAdminTeacherById = internalQuery({
+  args: { teacherId: v.string() },
+  handler: async (ctx, args) => {
+    const teacher = await resolveDoc(ctx, "users", args.teacherId);
+    if (!teacher || teacher.role !== ROLES.TEACHER) return null;
+    const currentAssignments = await ctx.db
+      .query("teacherAssignments")
+      .withIndex("by_teacher_class", (q) => q.eq("teacherId", teacher._id))
+      .take(100);
+    const populated = await Promise.all(
+      currentAssignments.map(async (a) => {
+        const [c, s] = await Promise.all([
+          ctx.db.get(a.classId),
+          ctx.db.get(a.subjectId),
+        ]);
+        return {
+          id: a._id,
+          teacherId: a.teacherId,
+          classId: a.classId,
+          subjectId: a.subjectId,
+          isClassTeacher: a.isClassTeacher,
+          schoolClass: c
+            ? { id: c._id, displayName: c.displayName, academicYear: c.academicYear }
+            : null,
+          subject: s ? { id: s._id, name: s.name, code: s.code } : null,
+        };
+      })
+    );
+    return {
+      id: teacher._id,
+      email: teacher.email,
+      name: teacher.name,
+      phone: teacher.phone ?? null,
+      qualification: teacher.qualification ?? null,
+      designation: teacher.designation ?? null,
+      archivedAt: isoOrNull(teacher.archivedAt),
+      archiveReason: teacher.archiveReason ?? null,
+      role: teacher.role,
+      isActive: teacher.isActive,
+      mustChangePassword: teacher.mustChangePassword,
+      lockedUntil: isoOrNull(teacher.lockedUntil),
+      lastLoginAt: isoOrNull(teacher.lastLoginAt),
+      createdAt: isoString(teacher.createdAt),
+      teacherAssignments: populated,
+    };
+  },
+});
+
 export const updateAdminTeacher = internalMutation({
   args: {
     actorUserId: v.string(),
     teacherId: v.string(),
     name: v.optional(v.string()),
+    email: v.optional(v.string()),
     phone: v.optional(v.union(v.string(), v.null())),
+    qualification: v.optional(v.union(v.string(), v.null())),
+    designation: v.optional(v.union(v.string(), v.null())),
     isActive: v.optional(v.boolean()),
     assignments: v.optional(
       v.array(
@@ -1054,12 +1118,55 @@ export const updateAdminTeacher = internalMutation({
     }
 
     const now = Date.now();
-    await ctx.db.patch(teacher._id, {
-      ...(args.name !== undefined ? { name: args.name } : {}),
-      ...(args.phone !== undefined ? { phone: args.phone ?? undefined } : {}),
-      ...(args.isActive !== undefined ? { isActive: args.isActive } : {}),
-      updatedAt: now,
-    });
+    const changedFields: string[] = [];
+    let shouldRevokeSessions = false;
+    const patch: Record<string, unknown> = { updatedAt: now };
+
+    if (args.name !== undefined && args.name.trim() !== teacher.name) {
+      patch.name = args.name.trim();
+      changedFields.push("name");
+    }
+    if (args.email !== undefined) {
+      const nextEmail = args.email.trim().toLowerCase();
+      if (nextEmail !== teacher.email.toLowerCase()) {
+        const existing = await ctx.db
+          .query("users")
+          .withIndex("by_email", (q) => q.eq("email", nextEmail))
+          .unique();
+        if (existing && existing._id !== teacher._id) {
+          throw new ConvexError({
+            code: "CONFLICT",
+            message: "Email address is already in use by another account",
+          });
+        }
+        patch.email = nextEmail;
+        patch.sessionValidAfterMs = now;
+        shouldRevokeSessions = true;
+        changedFields.push("email");
+      }
+    }
+    if (args.phone !== undefined) {
+      patch.phone = args.phone ?? undefined;
+      changedFields.push("phone");
+    }
+    if (args.qualification !== undefined) {
+      patch.qualification = args.qualification?.trim() || undefined;
+      changedFields.push("qualification");
+    }
+    if (args.designation !== undefined) {
+      patch.designation = args.designation?.trim() || undefined;
+      changedFields.push("designation");
+    }
+    if (args.isActive !== undefined && args.isActive !== teacher.isActive) {
+      patch.isActive = args.isActive;
+      if (!args.isActive) {
+        patch.sessionValidAfterMs = now;
+        shouldRevokeSessions = true;
+      }
+      changedFields.push("isActive");
+    }
+
+    await ctx.db.patch(teacher._id, patch);
 
     if (args.assignments !== undefined) {
       const existingAssignments = await ctx.db
@@ -1088,8 +1195,10 @@ export const updateAdminTeacher = internalMutation({
       targetEntity: "User",
       targetId: teacher._id,
       detailsJson: JSON.stringify({
+        changedFields,
         isActive: args.isActive,
         assignmentsUpdated: args.assignments !== undefined,
+        sessionsRevoked: shouldRevokeSessions,
       }),
       createdAt: now,
     });
@@ -1125,6 +1234,10 @@ export const updateAdminTeacher = internalMutation({
       email: refreshed.email,
       name: refreshed.name,
       phone: refreshed.phone ?? null,
+      qualification: refreshed.qualification ?? null,
+      designation: refreshed.designation ?? null,
+      archivedAt: isoOrNull(refreshed.archivedAt),
+      archiveReason: refreshed.archiveReason ?? null,
       role: refreshed.role,
       isActive: refreshed.isActive,
       mustChangePassword: refreshed.mustChangePassword,
@@ -1132,6 +1245,102 @@ export const updateAdminTeacher = internalMutation({
       lastLoginAt: isoOrNull(refreshed.lastLoginAt),
       createdAt: isoString(refreshed.createdAt),
       teacherAssignments: populated,
+      sessionsRevoked: shouldRevokeSessions,
+    };
+  },
+});
+
+export const archiveOrReactivateTeacherTx = internalMutation({
+  args: {
+    actorUserId: v.string(),
+    teacherId: v.string(),
+    action: v.union(v.literal("archive"), v.literal("reactivate")),
+    reason: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const [actor, teacher] = await Promise.all([
+      resolveDoc(ctx, "users", args.actorUserId),
+      resolveDoc(ctx, "users", args.teacherId),
+    ]);
+    if (!actor || actor.role !== ROLES.ADMIN) {
+      throw new ConvexError({ code: "FORBIDDEN", message: "Forbidden" });
+    }
+    if (!teacher || teacher.role !== ROLES.TEACHER) {
+      throw new ConvexError({ code: "NOT_FOUND", message: "Teacher account not found" });
+    }
+
+    const now = Date.now();
+    let clearedAssignmentsCount = 0;
+    let shouldRevokeSessions = false;
+
+    if (args.action === "archive") {
+      await ctx.db.patch(teacher._id, {
+        isActive: false,
+        archivedAt: now,
+        archiveReason: args.reason?.trim() || undefined,
+        sessionValidAfterMs: now,
+        updatedAt: now,
+      });
+      shouldRevokeSessions = true;
+
+      // Clear active class-teacher / subject assignments so classes can be reassigned cleanly
+      // while NEVER deleting historical marks, attendance, homework, modules, or tests.
+      const existingAssignments = await ctx.db
+        .query("teacherAssignments")
+        .withIndex("by_teacher_class", (q) => q.eq("teacherId", teacher._id))
+        .take(200);
+      for (const a of existingAssignments) {
+        await ctx.db.delete(a._id);
+        clearedAssignmentsCount += 1;
+      }
+
+      await ctx.db.insert("auditLogs", {
+        actorUserId: actor._id,
+        actorRole: ROLES.ADMIN,
+        action: "TEACHER_ARCHIVED",
+        targetEntity: "User",
+        targetId: teacher._id,
+        detailsJson: JSON.stringify({
+          email: teacher.email,
+          reason: args.reason?.trim() || null,
+          clearedAssignmentsCount,
+        }),
+        createdAt: now,
+      });
+    } else {
+      await ctx.db.patch(teacher._id, {
+        isActive: true,
+        archivedAt: undefined,
+        archiveReason: undefined,
+        updatedAt: now,
+      });
+
+      await ctx.db.insert("auditLogs", {
+        actorUserId: actor._id,
+        actorRole: ROLES.ADMIN,
+        action: "TEACHER_REACTIVATED",
+        targetEntity: "User",
+        targetId: teacher._id,
+        detailsJson: JSON.stringify({ email: teacher.email }),
+        createdAt: now,
+      });
+    }
+
+    const refreshed = (await ctx.db.get(teacher._id))!;
+    return {
+      teacher: {
+        id: refreshed._id,
+        email: refreshed.email,
+        name: refreshed.name,
+        phone: refreshed.phone ?? null,
+        qualification: refreshed.qualification ?? null,
+        designation: refreshed.designation ?? null,
+        archivedAt: isoOrNull(refreshed.archivedAt),
+        archiveReason: refreshed.archiveReason ?? null,
+        isActive: refreshed.isActive,
+      },
+      clearedAssignmentsCount,
+      sessionsRevoked: shouldRevokeSessions,
     };
   },
 });
@@ -1276,7 +1485,7 @@ export const generateMonthlyInvoices = internalMutation({
   },
   handler: async (ctx, args) => {
     const activeStudents = await ctx.db.query("students").take(2000);
-    const active = activeStudents.filter((s) => s.status === "ACTIVE");
+    const active = activeStudents.filter((s) => !s.status || s.status === "ACTIVE");
     const classes = await ctx.db.query("schoolClasses").take(200);
     const classMap = new Map(classes.map((c) => [c._id, c]));
 
@@ -1402,7 +1611,7 @@ export const prepareMonthEndSweep = internalMutation({
     ]);
 
     const classMap = new Map(classes.map((c) => [c._id, c]));
-    const active = activeStudents.filter((s) => s.status === "ACTIVE");
+    const active = activeStudents.filter((s) => !s.status || s.status === "ACTIVE");
     const lateFeePerDay = settings?.lateFeePerDay ?? args.defaultLateFeePerDay;
     const effectiveDueDateMs = args.dueDateMs;
     const monthCompact = args.billingMonth.replace("-", "");
@@ -1607,7 +1816,7 @@ export const createNoticeWithRecipients = internalMutation({
       if (args.audience === NOTICE_AUDIENCES.ALL || args.audience === NOTICE_AUDIENCES.PARENTS) {
         const students = await ctx.db.query("students").take(2000);
         for (const s of students) {
-          if (s.status === "ACTIVE" && !recipientPhones.has(s.parentWhatsapp)) {
+          if ((!s.status || s.status === "ACTIVE") && !recipientPhones.has(s.parentWhatsapp)) {
             recipientPhones.set(s.parentWhatsapp, s.parentName);
           }
         }

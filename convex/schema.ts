@@ -31,6 +31,10 @@ export default defineSchema({
     lockedUntil: v.optional(v.number()),
     lastLoginAt: v.optional(v.number()),
     sessionValidAfterMs: v.optional(v.number()),
+    qualification: v.optional(v.string()),
+    designation: v.optional(v.string()),
+    archivedAt: v.optional(v.number()),
+    archiveReason: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -126,12 +130,33 @@ export default defineSchema({
     address: v.string(),
     photoFileId: v.optional(v.id("uploadedFiles")),
     birthCertFileId: v.optional(v.id("uploadedFiles")),
-    status: v.union(v.literal("ACTIVE"), v.literal("INACTIVE")),
+    rollNumber: v.optional(v.string()),
+    bloodGroup: v.optional(v.string()),
+    status: v.optional(
+      v.union(
+        v.literal("ACTIVE"),
+        v.literal("INACTIVE"),
+        v.literal("WITHDRAWN"),
+        v.literal("ALUMNI")
+      )
+    ),
+    withdrawnAt: v.optional(v.number()),
+    withdrawalReason: v.optional(v.string()),
+    withdrawnByUserId: v.optional(v.id("users")),
+    enrollmentSource: v.optional(
+      v.union(
+        v.literal("ADMISSION"),
+        v.literal("LEGACY_DIRECT"),
+        v.literal("CSV_IMPORT")
+      )
+    ),
+    portalAccessEnabled: v.optional(v.boolean()),
     admittedAt: v.number(),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_school_id", ["schoolId"])
+    .index("by_status", ["status"])
     .index("by_class_status", ["classId", "status"])
     .index("by_parent", ["parentUserId"])
     .index("by_legacy_id", ["legacyId"]),
