@@ -24,6 +24,7 @@ import type * as lib_rbac from "../lib/rbac.js";
 import type * as lib_resolve from "../lib/resolve.js";
 import type * as lib_server from "../lib/server.js";
 import type * as migration from "../migration.js";
+import type * as orphanCleanup from "../orphanCleanup.js";
 import type * as portal from "../portal.js";
 import type * as realtime from "../realtime.js";
 import type * as results from "../results.js";
@@ -58,6 +59,7 @@ declare const fullApi: ApiFromModules<{
   "lib/resolve": typeof lib_resolve;
   "lib/server": typeof lib_server;
   migration: typeof migration;
+  orphanCleanup: typeof orphanCleanup;
   portal: typeof portal;
   realtime: typeof realtime;
   results: typeof results;

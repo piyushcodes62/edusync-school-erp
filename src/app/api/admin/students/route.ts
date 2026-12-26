@@ -58,7 +58,20 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const classId = url.searchParams.get("classId")?.trim() || undefined;
   const statusParam = url.searchParams.get("status")?.trim();
-  const search = url.searchParams.get("search")?.trim().toLowerCase() || "";
+  const search = url.searchParams.get("search")?.trim() || undefined;
+  const cursor = url.searchParams.get("cursor")?.trim() || undefined;
+  const rawLimit = url.searchParams.get("limit")?.trim();
+  let limit: number | undefined;
+  if (rawLimit) {
+    const parsedLimit = Number(rawLimit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+      return NextResponse.json(
+        { error: "limit must be an integer between 1 and 100" },
+        { status: 400 }
+      );
+    }
+    limit = parsedLimit;
+  }
 
   if (statusParam && !VALID_STUDENT_STATUS_FILTERS.has(statusParam)) {
     return NextResponse.json(
@@ -72,25 +85,30 @@ export async function GET(req: Request) {
       ? undefined
       : statusParam ?? STUDENT_STATUSES.ACTIVE;
 
-  const rawStudents = await convexQuery(
-    convexInternal.dataAdmin.listAdminStudents,
-    {
-      classId,
-      status: effectiveStatus,
-    }
-  );
+  try {
+    const page = await convexQuery(
+      convexInternal.dataAdmin.listAdminStudents,
+      {
+        classId,
+        status: effectiveStatus,
+        search,
+        cursor,
+        limit,
+      }
+    );
 
-  const students = search
-    ? rawStudents.filter(
-        (s) =>
-          s.name.toLowerCase().includes(search) ||
-          s.schoolId.toLowerCase().includes(search) ||
-          s.parentWhatsapp.toLowerCase().includes(search) ||
-          s.parentEmail.toLowerCase().includes(search)
-      )
-    : rawStudents;
-
-  return NextResponse.json({ students });
+    return NextResponse.json({
+      students: page.students,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    });
+  } catch (err) {
+    const mapped = mapConvexError(err);
+    return NextResponse.json(
+      { error: mapped.message },
+      { status: mapped.status }
+    );
+  }
 }
 
 export async function POST(req: Request) {

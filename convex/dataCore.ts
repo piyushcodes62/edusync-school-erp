@@ -277,6 +277,9 @@ export const deleteUploadedFileMetadata = internalMutation({
   handler: async (ctx, args) => {
     const doc = await resolveDoc(ctx, "uploadedFiles", args.fileId);
     if (!doc) return { deleted: false };
+    if (doc.convexStorageId) {
+      await ctx.storage.delete(doc.convexStorageId).catch(() => undefined);
+    }
     await ctx.db.delete(doc._id);
     return { deleted: true, storageKey: doc.storageKey };
   },

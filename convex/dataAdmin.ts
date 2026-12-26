@@ -432,25 +432,78 @@ export const listAdminStudents = internalQuery({
   args: {
     classId: v.optional(v.string()),
     status: v.optional(v.string()),
+    search: v.optional(v.string()),
+    cursor: v.optional(v.string()),
+    limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    const pageSize = clampPageLimit(args.limit, 100);
     const classDoc = args.classId ? await resolveDoc(ctx, "schoolClasses", args.classId) : null;
-    if (args.classId && !classDoc) return [];
+    if (args.classId && !classDoc) {
+      return { students: [], nextCursor: null, hasMore: false };
+    }
 
-    const allStudents = await ctx.db.query("students").take(500);
+    let cursorKey: { schoolId: string; id: string } | null = null;
+    if (args.cursor) {
+      try {
+        const parsed = JSON.parse(args.cursor) as { schoolId?: unknown; id?: unknown };
+        if (typeof parsed.schoolId !== "string" || typeof parsed.id !== "string") {
+          throw new Error("Invalid cursor shape");
+        }
+        cursorKey = { schoolId: parsed.schoolId, id: parsed.id };
+      } catch {
+        throw new ConvexError({
+          code: "BAD_REQUEST",
+          message: "Invalid pagination cursor",
+        });
+      }
+    }
+
+    const searchLower = args.search?.trim().toLowerCase() ?? "";
+    const allStudents = classDoc
+      ? await ctx.db
+          .query("students")
+          .withIndex("by_class_status", (q) => q.eq("classId", classDoc._id))
+          .take(2000)
+      : await ctx.db.query("students").take(2000);
+
     const filtered = allStudents
       .filter((s) => {
-        if (classDoc && s.classId !== classDoc._id) return false;
         const effectiveStatus = s.status ?? "ACTIVE";
         if (args.status && effectiveStatus !== args.status) return false;
+        if (searchLower) {
+          const hay =
+            `${s.name} ${s.schoolId} ${s.parentWhatsapp} ${s.parentEmail}`.toLowerCase();
+          if (!hay.includes(searchLower)) return false;
+        }
         return true;
       })
-      .sort((a, b) => a.schoolId.localeCompare(b.schoolId));
+      .sort(
+        (a, b) =>
+          a.schoolId.localeCompare(b.schoolId) || a._id.localeCompare(b._id)
+      );
+
+    const afterCursor = cursorKey
+      ? filtered.filter((s) => {
+          const cmp = s.schoolId.localeCompare(cursorKey!.schoolId);
+          if (cmp > 0) return true;
+          if (cmp < 0) return false;
+          return s._id.localeCompare(cursorKey!.id) > 0;
+        })
+      : filtered;
+
+    const hasMore = afterCursor.length > pageSize;
+    const pageRows = afterCursor.slice(0, pageSize);
+    const lastRow = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && lastRow
+        ? JSON.stringify({ schoolId: lastRow.schoolId, id: lastRow._id })
+        : null;
 
     const classes = await ctx.db.query("schoolClasses").take(200);
     const classMap = new Map(classes.map((c) => [c._id, c]));
 
-    return filtered.map((s) => {
+    const students = pageRows.map((s) => {
       const c = classMap.get(s.classId);
       return {
         id: s._id,
@@ -487,6 +540,8 @@ export const listAdminStudents = internalQuery({
         idCardUrl: `/api/admin/students/${s._id}/id-card`,
       };
     });
+
+    return { students, nextCursor, hasMore };
   },
 });
 
@@ -1403,22 +1458,39 @@ export const listAdminInvoices = internalQuery({
   args: {
     billingMonth: v.optional(v.string()),
     status: v.optional(v.string()),
+    cursor: v.optional(v.string()),
+    limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const invoices = args.status
+    const pageSize = clampPageLimit(args.limit, 100);
+    const paginationOpts = {
+      cursor: args.cursor ?? null,
+      numItems: pageSize,
+    };
+
+    const pageResult = args.status
       ? await ctx.db
           .query("feeInvoices")
-          .withIndex("by_status_month", (q) => q.eq("status", args.status!))
+          .withIndex("by_status_month", (q) =>
+            args.billingMonth
+              ? q.eq("status", args.status!).eq("billingMonth", args.billingMonth)
+              : q.eq("status", args.status!)
+          )
           .order("desc")
-          .take(250)
-      : await ctx.db.query("feeInvoices").order("desc").take(250);
+          .paginate(paginationOpts)
+      : args.billingMonth
+        ? await ctx.db
+            .query("feeInvoices")
+            .order("desc")
+            .filter((q) => q.eq(q.field("billingMonth"), args.billingMonth!))
+            .paginate(paginationOpts)
+        : await ctx.db
+            .query("feeInvoices")
+            .order("desc")
+            .paginate(paginationOpts);
 
-    const filtered = invoices.filter(
-      (i) => !args.billingMonth || i.billingMonth === args.billingMonth
-    );
-
-    const results = await Promise.all(
-      filtered.map(async (inv) => {
+    const invoices = await Promise.all(
+      pageResult.page.map(async (inv) => {
         const [student, txs] = await Promise.all([
           ctx.db.get(inv.studentId),
           ctx.db
@@ -1472,7 +1544,11 @@ export const listAdminInvoices = internalQuery({
       })
     );
 
-    return results;
+    return {
+      invoices,
+      nextCursor: pageResult.isDone ? null : pageResult.continueCursor,
+      hasMore: !pageResult.isDone,
+    };
   },
 });
 
@@ -1714,11 +1790,8 @@ export const prepareMonthEndSweep = internalMutation({
         continue;
       }
 
-      await ctx.db.patch(inv._id, {
-        lastReminderAt: now,
-        updatedAt: now,
-      });
-
+      // Do NOT stamp lastReminderAt upfront here; callers mark each invoice
+      // only after its WhatsApp message actually succeeds (sync <=15 or async queue).
       toDispatch.push({
         id: inv._id,
         invoiceRef: inv.invoiceRef,

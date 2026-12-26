@@ -116,11 +116,14 @@ export async function POST(req: Request) {
           relatedEntityType: "Notice",
           relatedEntityId: res.notice.id,
         }));
-        const enq = await convexMutation(
-          convexInternal.whatsappQueue.enqueueWhatsAppBatch,
-          { items }
-        );
-        broadcastCount = enq.queued;
+        const chunkSize = 50;
+        for (let i = 0; i < items.length; i += chunkSize) {
+          const enq = await convexMutation(
+            convexInternal.whatsappQueue.enqueueWhatsAppBatch,
+            { items: items.slice(i, i + chunkSize) }
+          );
+          broadcastCount += enq.queued;
+        }
       } else {
         for (const recipient of res.recipients) {
           await sendSchoolAnnouncement({

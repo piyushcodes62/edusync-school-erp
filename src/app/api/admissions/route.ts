@@ -25,6 +25,7 @@ import {
   getClientIp,
   rateLimitResponse,
 } from "@/lib/rate-limit";
+import { verifyTurnstileIfConfigured } from "@/lib/turnstile";
 import { buildUpiPaymentData } from "@/lib/upi";
 import {
   e164PhoneSchema,
@@ -46,6 +47,7 @@ const createAdmissionSchema = z
     address: nonEmptyStringSchema.max(500),
     birthCertFileId: idParamSchema.optional().nullable(),
     photoFileId: idParamSchema.optional().nullable(),
+    turnstileToken: z.string().max(4096).optional().nullable(),
   })
   .strict();
 
@@ -74,6 +76,14 @@ export async function POST(req: Request) {
   }
 
   const data = parsed.data;
+  const botCheck = await verifyTurnstileIfConfigured(
+    data.turnstileToken ?? req.headers.get("cf-turnstile-response"),
+    getClientIp(req)
+  );
+  if (!botCheck.ok) {
+    return NextResponse.json({ error: botCheck.error }, { status: 403 });
+  }
+
   const year = new Date().getFullYear();
   const applicationNumber = `APP-${year}-${crypto
     .randomBytes(3)

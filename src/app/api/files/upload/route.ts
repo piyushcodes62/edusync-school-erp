@@ -17,6 +17,7 @@ import {
   rateLimitResponse,
   uploadLimiter,
 } from "@/lib/rate-limit";
+import { verifyTurnstileIfConfigured } from "@/lib/turnstile";
 import {
   assertContentLengthWithinLimit,
   isUploadError,
@@ -118,6 +119,17 @@ export async function POST(req: Request) {
       );
     }
   } else if (purpose === UPLOAD_PURPOSES.ADMISSION_PHOTO) {
+    const turnstileToken =
+      (typeof formData.get("turnstileToken") === "string"
+        ? String(formData.get("turnstileToken"))
+        : null) ?? req.headers.get("cf-turnstile-response");
+    const botCheck = await verifyTurnstileIfConfigured(
+      turnstileToken,
+      getClientIp(req)
+    );
+    if (!botCheck.ok) {
+      return NextResponse.json({ error: botCheck.error }, { status: 403 });
+    }
     const photoMime = file.type.trim().toLowerCase();
     if (
       photoMime !== "image/jpeg" &&
@@ -128,6 +140,18 @@ export async function POST(req: Request) {
         { error: "Student photograph must be a JPEG, PNG, or WebP image" },
         { status: 400 }
       );
+    }
+  } else if (purpose === UPLOAD_PURPOSES.ADMISSION_DOC) {
+    const turnstileToken =
+      (typeof formData.get("turnstileToken") === "string"
+        ? String(formData.get("turnstileToken"))
+        : null) ?? req.headers.get("cf-turnstile-response");
+    const botCheck = await verifyTurnstileIfConfigured(
+      turnstileToken,
+      getClientIp(req)
+    );
+    if (!botCheck.ok) {
+      return NextResponse.json({ error: botCheck.error }, { status: 403 });
     }
   }
   // ADMISSION_DOC allows PDF and verified images publicly during admission

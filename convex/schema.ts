@@ -459,6 +459,23 @@ export default defineSchema({
     .index("by_template", ["templateName"])
     .index("by_legacy_id", ["legacyId"]),
 
+  whatsappQueueItems: defineTable({
+    recipientPhone: v.string(),
+    recipientName: v.string(),
+    templateName: v.string(),
+    templateParams: v.array(v.string()),
+    renderedMessage: v.string(),
+    qrImageDataUrl: v.optional(v.string()),
+    upiDeepLink: v.optional(v.string()),
+    relatedEntityType: v.optional(v.string()),
+    relatedEntityId: v.optional(v.string()),
+    feeInvoiceIdToMark: v.optional(v.string()),
+    status: v.string(),
+    attempts: v.number(),
+    createdAt: v.number(),
+    processedAt: v.optional(v.number()),
+  }).index("by_status_created", ["status", "createdAt"]),
+
   auditLogs: defineTable({
     legacyId: v.optional(v.string()),
     actorUserId: v.optional(v.id("users")),

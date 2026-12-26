@@ -129,12 +129,15 @@ export async function runMonthEndFeeDispatch(
         feeInvoiceIdToMark: invoice.id,
       });
     }
-    const enq = await convexMutation(
-      convexInternal.whatsappQueue.enqueueWhatsAppBatch,
-      { items: queueItems }
-    );
-    queued = enq.queued;
-    dispatched = enq.queued;
+    const chunkSize = 25;
+    for (let i = 0; i < queueItems.length; i += chunkSize) {
+      const enq = await convexMutation(
+        convexInternal.whatsappQueue.enqueueWhatsAppBatch,
+        { items: queueItems.slice(i, i + chunkSize) }
+      );
+      queued += enq.queued;
+    }
+    dispatched = queued;
   } else {
     for (const invoice of sweep.invoices) {
       const upi = await buildUpiPaymentData({
@@ -144,7 +147,7 @@ export async function runMonthEndFeeDispatch(
         reference: invoice.invoiceRef,
       });
 
-      await sendMonthlyFeeNotice({
+      const log = await sendMonthlyFeeNotice({
         parentWhatsapp: invoice.student.parentWhatsapp,
         parentName: invoice.student.parentName,
         studentName: invoice.student.name,
@@ -158,6 +161,12 @@ export async function runMonthEndFeeDispatch(
         schoolName,
         feeInvoiceId: invoice.id,
       });
+
+      if (log.status !== "FAILED") {
+        await convexMutation(convexInternal.dataAdmin.markInvoiceReminded, {
+          feeInvoiceId: invoice.id,
+        });
+      }
 
       dispatched += 1;
     }

@@ -6,6 +6,7 @@ import {
   convexInternal,
   convexMutation,
   convexQuery,
+  mapConvexError,
 } from "@/lib/convex-server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { computeSchoolDueDateForMonth } from "@/lib/dates";
@@ -26,6 +27,19 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const billingMonth = url.searchParams.get("billingMonth")?.trim();
   const status = url.searchParams.get("status")?.trim();
+  const cursor = url.searchParams.get("cursor")?.trim() || undefined;
+  const rawLimit = url.searchParams.get("limit")?.trim();
+  let limit: number | undefined;
+  if (rawLimit) {
+    const parsedLimit = Number(rawLimit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+      return NextResponse.json(
+        { error: "limit must be an integer between 1 and 100" },
+        { status: 400 }
+      );
+    }
+    limit = parsedLimit;
+  }
 
   if (billingMonth && !billingMonthSchema.safeParse(billingMonth).success) {
     return NextResponse.json(
@@ -40,15 +54,29 @@ export async function GET(req: Request) {
     );
   }
 
-  const invoices = await convexQuery(
-    convexInternal.dataAdmin.listAdminInvoices,
-    {
-      billingMonth: billingMonth || undefined,
-      status: status || undefined,
-    }
-  );
+  try {
+    const page = await convexQuery(
+      convexInternal.dataAdmin.listAdminInvoices,
+      {
+        billingMonth: billingMonth || undefined,
+        status: status || undefined,
+        cursor,
+        limit,
+      }
+    );
 
-  return NextResponse.json({ invoices });
+    return NextResponse.json({
+      invoices: page.invoices,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    });
+  } catch (err) {
+    const mapped = mapConvexError(err);
+    return NextResponse.json(
+      { error: mapped.message },
+      { status: mapped.status }
+    );
+  }
 }
 
 export async function POST(req: Request) {

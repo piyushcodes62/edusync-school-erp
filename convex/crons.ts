@@ -12,10 +12,10 @@ const pruneRevokedTokensRef = makeFunctionReference<
 >("dataCore:pruneExpiredRevokedTokens");
 
 const cleanupOrphanUploadsRef = makeFunctionReference<
-  "mutation",
+  "action",
   Record<string, never>,
-  { deleted: number }
->("whatsappQueue:cleanupOrphanAdmissionUploadsInternal");
+  { scanned: number; deleted: number; blobErrors: number }
+>("orphanCleanup:cleanupOrphanAdmissionUploadsInternal");
 
 crons.daily(
   "prune-expired-revoked-tokens",

@@ -1,8 +1,11 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation } from "./lib/server";
 
 const BATCH_SIZE = 20;
 const CONCURRENCY = 5;
+const MAX_ENQUEUE_CHUNK = 100;
 
 const queueItemValidator = v.object({
   recipientPhone: v.string(),
@@ -25,11 +28,96 @@ export const enqueueWhatsAppBatch = internalMutation({
     if (args.items.length === 0) {
       return { queued: 0, scheduled: false };
     }
-    await ctx.scheduler.runAfter(0, "whatsappQueue:processWhatsAppBatch" as never, {
-      items: args.items,
-      offset: 0,
-    } as never);
-    return { queued: args.items.length, scheduled: true };
+    const items = args.items.slice(0, MAX_ENQUEUE_CHUNK);
+    const now = Date.now();
+
+    const existingPending = await ctx.db
+      .query("whatsappQueueItems")
+      .withIndex("by_status_created", (q) => q.eq("status", "PENDING"))
+      .first();
+    const existingProcessing = await ctx.db
+      .query("whatsappQueueItems")
+      .withIndex("by_status_created", (q) => q.eq("status", "PROCESSING"))
+      .first();
+
+    for (const item of items) {
+      await ctx.db.insert("whatsappQueueItems", {
+        ...item,
+        status: "PENDING",
+        attempts: 0,
+        createdAt: now,
+      });
+    }
+
+    const shouldSchedule = !existingPending && !existingProcessing;
+    if (shouldSchedule) {
+      // Zero-payload schedule so large blasts never hit the 1MB argument limit.
+      await ctx.scheduler.runAfter(0, internal.whatsappQueue.processWhatsAppBatch, {});
+    }
+
+    return { queued: items.length, scheduled: shouldSchedule };
+  },
+});
+
+export const claimPendingWhatsAppBatch = internalMutation({
+  args: {
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? BATCH_SIZE, 1), BATCH_SIZE);
+    const pending = await ctx.db
+      .query("whatsappQueueItems")
+      .withIndex("by_status_created", (q) => q.eq("status", "PENDING"))
+      .order("asc")
+      .take(limit + 1);
+
+    const slice = pending.slice(0, limit);
+    const hasMore = pending.length > limit;
+
+    for (const row of slice) {
+      await ctx.db.patch(row._id, {
+        status: "PROCESSING",
+        attempts: row.attempts + 1,
+      });
+    }
+
+    return {
+      items: slice.map((row) => ({
+        queueId: row._id,
+        recipientPhone: row.recipientPhone,
+        recipientName: row.recipientName,
+        templateName: row.templateName,
+        templateParams: row.templateParams,
+        renderedMessage: row.renderedMessage,
+        qrImageDataUrl: row.qrImageDataUrl,
+        upiDeepLink: row.upiDeepLink,
+        relatedEntityType: row.relatedEntityType,
+        relatedEntityId: row.relatedEntityId,
+        feeInvoiceIdToMark: row.feeInvoiceIdToMark,
+      })),
+      hasMore,
+    };
+  },
+});
+
+export const finalizeWhatsAppQueueItem = internalMutation({
+  args: {
+    queueId: v.id("whatsappQueueItems"),
+    succeeded: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db.get(args.queueId);
+    if (!existing) return;
+    if (args.succeeded) {
+      // Delivery outcome is already persisted in whatsAppLogs; remove completed queue row
+      // to keep Free-plan storage usage bounded.
+      await ctx.db.delete(args.queueId);
+      return;
+    }
+    await ctx.db.patch(args.queueId, {
+      status: "FAILED",
+      processedAt: Date.now(),
+    });
   },
 });
 
@@ -117,20 +205,35 @@ async function sendOneItem(params: {
 }
 
 export const processWhatsAppBatch = internalAction({
-  args: {
-    items: v.array(queueItemValidator),
-    offset: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const slice = args.items.slice(args.offset, args.offset + BATCH_SIZE);
+  args: {},
+  handler: async (ctx): Promise<{ processed: number; hasMore: boolean }> => {
+    const claimed: {
+      items: Array<{
+        queueId: Id<"whatsappQueueItems">;
+        recipientPhone: string;
+        recipientName: string;
+        templateName: string;
+        templateParams: string[];
+        renderedMessage: string;
+        qrImageDataUrl?: string;
+        upiDeepLink?: string;
+        relatedEntityType?: string;
+        relatedEntityId?: string;
+        feeInvoiceIdToMark?: string;
+      }>;
+      hasMore: boolean;
+    } = await ctx.runMutation(internal.whatsappQueue.claimPendingWhatsAppBatch, {
+      limit: BATCH_SIZE,
+    });
+
     let processed = 0;
 
-    for (let i = 0; i < slice.length; i += CONCURRENCY) {
-      const subBatch = slice.slice(i, i + CONCURRENCY);
+    for (let i = 0; i < claimed.items.length; i += CONCURRENCY) {
+      const subBatch = claimed.items.slice(i, i + CONCURRENCY);
       await Promise.all(
         subBatch.map(async (item) => {
           const outcome = await sendOneItem(item);
-          await ctx.runMutation("dataCore:createWhatsAppLogRecord" as never, {
+          await ctx.runMutation(internal.dataCore.createWhatsAppLogRecord, {
             recipientPhone: item.recipientPhone,
             recipientName: item.recipientName,
             templateName: item.templateName,
@@ -145,52 +248,27 @@ export const processWhatsAppBatch = internalAction({
             errorMessage: outcome.errorMessage,
             relatedEntityType: item.relatedEntityType,
             relatedEntityId: item.relatedEntityId,
-          } as never);
+          });
 
           if (item.feeInvoiceIdToMark && outcome.status !== "FAILED") {
-            await ctx.runMutation("dataAdmin:markInvoiceReminded" as never, {
+            await ctx.runMutation(internal.dataAdmin.markInvoiceReminded, {
               feeInvoiceId: item.feeInvoiceIdToMark,
-            } as never);
+            });
           }
+
+          await ctx.runMutation(internal.whatsappQueue.finalizeWhatsAppQueueItem, {
+            queueId: item.queueId,
+            succeeded: outcome.status !== "FAILED",
+          });
           processed += 1;
         })
       );
     }
 
-    const nextOffset = args.offset + BATCH_SIZE;
-    if (nextOffset < args.items.length) {
-      await ctx.scheduler.runAfter(0, "whatsappQueue:processWhatsAppBatch" as never, {
-        items: args.items,
-        offset: nextOffset,
-      } as never);
+    if (claimed.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.whatsappQueue.processWhatsAppBatch, {});
     }
 
-    return { processed, remaining: Math.max(0, args.items.length - nextOffset) };
-  },
-});
-
-export const cleanupOrphanAdmissionUploadsInternal = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
-    let deleted = 0;
-    for (const purpose of ["ADMISSION_DOC", "ADMISSION_PHOTO"] as const) {
-      const rows = await ctx.db
-        .query("uploadedFiles")
-        .withIndex("by_purpose_created", (q) =>
-          q.eq("purpose", purpose).lt("createdAt", cutoffMs)
-        )
-        .take(100);
-      for (const f of rows) {
-        if (!f.ownerStudentId && !f.linkedAdmissionId) {
-          if (f.convexStorageId) {
-            await ctx.storage.delete(f.convexStorageId).catch(() => undefined);
-          }
-          await ctx.db.delete(f._id);
-          deleted += 1;
-        }
-      }
-    }
-    return { deleted };
+    return { processed, hasMore: claimed.hasMore };
   },
 });
